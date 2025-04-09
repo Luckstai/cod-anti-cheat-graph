@@ -135,3 +135,15 @@ RETURN p.name AS player, devices, SIZE(devices) AS deviceCount
 ORDER BY deviceCount DESC
 
 ```
+
+✅ Etapa 2 – Marcar como Suspect os que usaram mais de 1 dispositivo
+
+```
+MATCH (p:Player)-[:USES_INPUT]->(d:InputDevice)
+WITH p, COUNT(DISTINCT d) AS deviceCount
+WHERE deviceCount > 1
+SET p:Suspect
+RETURN p.name, deviceCount
+
+
+```
