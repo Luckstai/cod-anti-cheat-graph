@@ -13,55 +13,92 @@ const session = driver.session();
 const RULES = [
     {
         id: 'R001',
-        query: `MATCH (p:Player) WHERE p.kdRatio > 5 SET p:Suspect`
+        condition: 'p.kdRatio > 5'
     },
     {
         id: 'R002',
-        query: `MATCH (p:Player) WHERE p.headshots IS NOT NULL AND p.shots IS NOT NULL AND toFloat(p.headshots)/p.shots > 0.6 SET p:Suspect`
+        condition:
+            'p.headshots IS NOT NULL AND p.shots IS NOT NULL AND toFloat(p.headshots)/p.shots > 0.6'
     },
     {
         id: 'R003',
-        query: `MATCH (p:Player) WHERE p.scorePerMinute > 700 SET p:Suspect`
+        condition: 'p.scorePerMinute > 700'
     },
     {
         id: 'R004',
-        query: `MATCH (p:Player) WHERE p.kills > p.shots SET p:Suspect`
+        condition: 'p.kills > p.shots'
     },
     {
         id: 'R005',
-        query: `MATCH (p:Player) WHERE p.timePlayed < 600 AND p.kills > 500 SET p:Suspect`
+        condition: 'p.timePlayed < 600 AND p.kills > 500'
     },
     {
         id: 'R006',
-        query: `MATCH (p:Player)-[:CONNECTED_FROM]->(l:Location) WITH p, COUNT(DISTINCT l) AS locs WHERE locs > 1 SET p:Suspect`
+        rawQuery: `
+      MATCH (p:Player)-[:CONNECTED_FROM]->(l:Location)
+      WITH p, COUNT(DISTINCT l) AS locs
+      WHERE locs > 1
+      MATCH (r:DetectionRule {id: "R006"})
+      MERGE (p)-[:MATCHED_RULE]->(r)
+      SET p:Suspect
+    `
     },
     {
         id: 'R007',
-        query: `MATCH (p:Player)-[:USES_INPUT]->(d:InputDevice) WITH p, COUNT(DISTINCT d) AS devices WHERE devices > 1 SET p:Suspect`
+        rawQuery: `
+      MATCH (p:Player)-[:USES_INPUT]->(d:InputDevice)
+      WITH p, COUNT(DISTINCT d) AS devices
+      WHERE devices > 1
+      MATCH (r:DetectionRule {id: "R007"})
+      MERGE (p)-[:MATCHED_RULE]->(r)
+      SET p:Suspect
+    `
     },
     {
         id: 'R008',
-        query: `MATCH (p:Player)-[:USES_INPUT]->(d:InputDevice {type: "Controller"}) WHERE p.headshots IS NOT NULL AND p.shots IS NOT NULL AND toFloat(p.headshots)/p.shots > 0.5 SET p:Suspect`
+        rawQuery: `
+      MATCH (p:Player)-[:USES_INPUT]->(d:InputDevice {type: "Controller"})
+      WHERE p.headshots IS NOT NULL AND p.shots IS NOT NULL AND toFloat(p.headshots)/p.shots > 0.5
+      MATCH (r:DetectionRule {id: "R008"})
+      MERGE (p)-[:MATCHED_RULE]->(r)
+      SET p:Suspect
+    `
     },
     {
         id: 'R009',
-        query: `MATCH (p:Player)-[:USED_HARDWARE]->(h:Hardware)<-[:USED_HARDWARE]-(b:Player)-[:BANNED_IN]->(:Ban) WHERE p <> b WITH p, COUNT(DISTINCT b) AS bannedCount WHERE bannedCount >= 5 SET p:Suspect`
+        rawQuery: `
+      MATCH (p:Player)-[:USED_HARDWARE]->(h:Hardware)<-[:USED_HARDWARE]-(b:Player)-[:BANNED_IN]->(:Ban)
+      WHERE p <> b
+      WITH p, COUNT(DISTINCT b) AS bannedCount
+      WHERE bannedCount >= 5
+      MATCH (r:DetectionRule {id: "R009"})
+      MERGE (p)-[:MATCHED_RULE]->(r)
+      SET p:Suspect
+    `
     },
     {
         id: 'R010',
-        query: `MATCH (p:Player)-[:HAS_REPORT]->(r:Report) WHERE r.timestamp >= datetime() - duration('P7D') WITH p, COUNT(r) AS reports WHERE reports > 15 SET p:Suspect`
+        rawQuery: `
+      MATCH (p:Player)-[:HAS_REPORT]->(r:Report)
+      WHERE r.timestamp >= datetime() - duration('P7D')
+      WITH p, COUNT(r) AS reports
+      WHERE reports > 15
+      MATCH (rul:DetectionRule {id: "R010"})
+      MERGE (p)-[:MATCHED_RULE]->(rul)
+      SET p:Suspect
+    `
     },
     {
         id: 'R011',
-        query: `MATCH (p:Player) WHERE (p.kdRatio > 3 OR p.edRatio > 4) AND p.scorePerMinute < 200 SET p:Suspect`
+        condition: '(p.kdRatio > 3 OR p.edRatio > 4) AND p.scorePerMinute < 200'
     },
     {
         id: 'R012',
-        query: `MATCH (p:Player) WHERE p.timePlayed < 3000 AND p.wins > 50 SET p:Suspect`
+        condition: 'p.timePlayed < 3000 AND p.wins > 50'
     },
     {
         id: 'R013',
-        query: `MATCH (p:Player) WHERE p.createdAt >= datetime() - duration('P3D') AND p.wins > 50 SET p:Suspect`
+        condition: 'p.createdAt >= datetime() - duration("P3D") AND p.wins > 50'
     }
 ];
 
@@ -70,8 +107,19 @@ async function applyRules() {
     const start = Date.now();
 
     for (const rule of RULES) {
+        const query =
+            rule.rawQuery ||
+            `
+      MATCH (p:Player)
+      WHERE ${rule.condition}
+      WITH p
+      MATCH (r:DetectionRule {id: "${rule.id}"})
+      MERGE (p)-[:MATCHED_RULE]->(r)
+      SET p:Suspect
+    `;
+
         try {
-            await session.run(rule.query);
+            await session.run(query);
             console.log(`✅ Rule ${rule.id} applied.`);
         } catch (err) {
             console.error(`❌ Failed to apply rule ${rule.id}:`, err);
