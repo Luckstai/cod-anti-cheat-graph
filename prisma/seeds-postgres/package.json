@@ -1,0 +1,14 @@
+{
+    "name": "cod-anti-cheat-seeds",
+    "version": "1.0.0",
+    "description": "Scripts de seed para o banco de dados do COD Anti-Cheat",
+    "scripts": {
+        "clear": "tsx clear.ts",
+        "seed": "tsx seed.ts",
+        "reset": "tsx clear.ts && tsx seed.ts"
+    },
+    "dependencies": {
+        "@prisma/client": "^6.11.1",
+        "tsx": "^4.19.2"
+    }
+}

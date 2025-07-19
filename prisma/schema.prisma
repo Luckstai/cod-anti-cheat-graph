@@ -1,0 +1,528 @@
+// schema.prisma
+datasource db {
+    provider = "postgresql"
+    url      = env("POSTGRES_URI")
+}
+
+generator client {
+    provider = "prisma-client-js"
+}
+
+model Player {
+    id                String @id @default(uuid())
+    username          String
+    level             Int
+    prestige          Int
+    xp                BigInt
+    platformId        Int
+    locationId        Int
+    hardwareId        Int?
+    softwareVersionId Int?
+    inputDevice       String
+    playerType        String @default("common") // bot, common, pro
+
+    globalStats         PlayerGlobalStats?
+    gameModeStats       PlayerGameModeStats[]
+    sessions            Session[]
+    purchases           Purchase[]
+    inventory           Inventory[]
+    reportsMade         Report[]              @relation("ReportsMade")
+    reportsReceived     Report[]              @relation("ReportsReceived")
+    bans                Ban[]
+    matchStats          PlayerMatchStats[]
+    matchEventsAsActor  MatchEvent[]          @relation("ActorPlayer")
+    matchEventsAsTarget MatchEvent[]          @relation("TargetPlayer")
+    matchmakingPlayer   MatchmakingPlayer[]
+
+    Hardware        Hardware?        @relation(fields: [hardwareId], references: [id])
+    SoftwareVersion SoftwareVersion? @relation(fields: [softwareVersionId], references: [id])
+    Platform        Platform         @relation(fields: [platformId], references: [id])
+    Location        Location         @relation(fields: [locationId], references: [id])
+    LootBoxEvent    LootBoxEvent[]
+}
+
+model PlayerGlobalStats {
+    playerId             String @id
+    gamesPlayed          Int
+    totalWins            Int
+    totalLosses          Int
+    totalKills           Int
+    totalDeaths          Int
+    totalAssists         Int
+    totalHeadshots       Int
+    totalScore           BigInt
+    totalXp              BigInt
+    totalTimePlayedHours Float
+    totalShots           Int
+    totalHits            Int
+    totalMisses          Int
+    killStreakMax        Int
+    scorePerMinute       Float
+    kdRatio              Float
+    headshotRatio        Float
+
+    player Player @relation(fields: [playerId], references: [id])
+}
+
+model PlayerGameModeStats {
+    playerId        String
+    gameModeId      Int
+    wins            Int
+    gamesPlayed     Int
+    kills           Int
+    deaths          Int
+    score           BigInt
+    timePlayedHours Float
+
+    player   Player   @relation(fields: [playerId], references: [id])
+    gameMode GameMode @relation(fields: [gameModeId], references: [id])
+
+    @@id([playerId, gameModeId])
+}
+
+model Session {
+    id                 String   @id @default(uuid())
+    playerId           String
+    loginTime          DateTime
+    logoutTime         DateTime
+    ipAddress          String
+    locationId         Int
+    userAgent          String
+    inputDevice        String
+    headsetConnected   Boolean
+    inputDeviceConfig  String
+    peripheralSnapshot Json
+
+    player   Player   @relation(fields: [playerId], references: [id])
+    location Location @relation(fields: [locationId], references: [id])
+}
+
+model Hardware {
+    id               Int     @id @default(autoincrement())
+    cpu              String
+    gpu              String
+    ramGb            Int
+    diskGb           Int
+    os               String
+    displayType      String
+    screenResolution String
+    fieldOfView      Int
+    isConsole        Boolean
+
+    players Player[]
+}
+
+model SoftwareVersion {
+    id          Int      @id @default(autoincrement())
+    version     String
+    os          String
+    driverGpu   String
+    releaseDate DateTime
+
+    players Player[]
+}
+
+model Platform {
+    id   Int    @id @default(autoincrement())
+    name String
+
+    players Player[]
+}
+
+model Region {
+    id   Int    @id @default(autoincrement())
+    name String
+
+    matches      Match[]
+    matchmakings Matchmaking[]
+}
+
+model Location {
+    id          Int    @id @default(autoincrement())
+    country     String
+    countryCode String @db.Char(2)
+    region      String
+    city        String
+    latitude    Float
+    longitude   Float
+
+    players  Player[]
+    sessions Session[]
+}
+
+model Operator {
+    id               Int                @id @default(autoincrement())
+    name             String
+    faction          String
+    subFaction       String
+    PlayerMatchStats PlayerMatchStats[]
+}
+
+model Weapon {
+    id                Int       @id @default(autoincrement())
+    name              String
+    type              String
+    damage            Int
+    accuracy          Int
+    range             Int
+    control           Int
+    mobility          Int
+    Loadout           Loadout[]
+    primaryLoadouts   Loadout[] @relation("LoadoutPrimary")
+    secondaryLoadouts Loadout[] @relation("LoadoutSecondary")
+}
+
+model Perk {
+    id          Int    @id @default(autoincrement())
+    name        String
+    slot        Int
+    description String
+}
+
+model PerkPackage {
+    id      Int       @id @default(autoincrement())
+    name    String
+    slot1   Int
+    slot2   Int
+    slot3   Int
+    slot4   Int
+    Loadout Loadout[]
+}
+
+model Loadout {
+    id                Int    @id @default(autoincrement())
+    primaryWeaponId   Int
+    secondaryWeaponId Int
+    perkPackageId     Int
+    tacticalEquipment String
+    lethalEquipment   String
+
+    playerMatchStats PlayerMatchStats[]
+
+    primaryWeapon   Weapon         @relation("LoadoutPrimary", fields: [primaryWeaponId], references: [id])
+    secondaryWeapon Weapon         @relation("LoadoutSecondary", fields: [secondaryWeaponId], references: [id])
+    perkPackage     PerkPackage    @relation(fields: [perkPackageId], references: [id])
+    LootBoxEvent    LootBoxEvent[]
+    Weapon          Weapon?        @relation(fields: [weaponId], references: [id])
+    weaponId        Int?
+}
+
+model Vehicle {
+    id          Int    @id @default(autoincrement())
+    name        String
+    type        String
+    maxCapacity Int
+
+    events     MatchEvent[]
+    MapVehicle MapVehicle[]
+}
+
+model MapVehicle {
+    id            Int  @id @default(autoincrement())
+    mapId         Int
+    vehicleId     Int
+    spawnLocation Json
+
+    map     Map     @relation(fields: [mapId], references: [id])
+    vehicle Vehicle @relation(fields: [vehicleId], references: [id])
+}
+
+model Purchase {
+    id            Int      @id @default(autoincrement())
+    playerId      String
+    item          String
+    itemType      String
+    priceUsd      Float
+    purchaseTime  DateTime
+    paymentMethod String
+
+    player Player @relation(fields: [playerId], references: [id])
+}
+
+model Inventory {
+    id         Int      @id @default(autoincrement())
+    playerId   String
+    itemName   String
+    itemType   String
+    equipped   Boolean
+    acquiredAt DateTime
+
+    player Player @relation(fields: [playerId], references: [id])
+}
+
+model Map {
+    id          Int     @id @default(autoincrement())
+    name        String
+    sizeKm2     Float
+    hasGulag    Boolean
+    description String
+
+    matches        Match[]
+    mapVehicles    MapVehicle[]
+    mapContracts   MapContract[]
+    mapBuyStations MapBuyStation[]
+    mapLootBoxes   MapLootBox[]
+}
+
+model GameMode {
+    id              Int    @id @default(autoincrement())
+    name            String
+    description     String
+    durationMinutes Int
+    minPlayers      Int
+    maxPlayers      Int
+
+    matches             Match[]
+    playerGameModeStats PlayerGameModeStats[]
+    gameModeTeamSizes   GameModeTeamSize[]
+}
+
+model TeamSizeOption {
+    id             Int    @id @default(autoincrement())
+    label          String
+    playersPerTeam Int
+
+    gameModeTeamSizes GameModeTeamSize[]
+}
+
+model GameModeTeamSize {
+    gameModeId       Int
+    teamSizeOptionId Int
+
+    gameMode       GameMode       @relation(fields: [gameModeId], references: [id])
+    teamSizeOption TeamSizeOption @relation(fields: [teamSizeOptionId], references: [id])
+
+    @@id([gameModeId, teamSizeOptionId])
+}
+
+model Match {
+    id                   String   @id @default(uuid())
+    gameModeId           Int
+    mapId                Int
+    regionId             Int
+    matchmakingId        String
+    startTime            DateTime
+    endTime              DateTime
+    durationSeconds      Int
+    totalPlayersExpected Int
+    totalPlayersReal     Int
+    totalTeamsReal       Int
+    botsEnabled          Boolean
+    botsCount            Int
+    loadoutDropEnabled   Boolean
+    gulagEnabled         Boolean
+    publicEventsEnabled  Boolean
+    circleInitialRadius  Float
+    circleFinalRadius    Float
+    circleShrinkPhases   Int
+
+    gameMode     GameMode           @relation(fields: [gameModeId], references: [id])
+    map          Map                @relation(fields: [mapId], references: [id])
+    region       Region             @relation(fields: [regionId], references: [id])
+    matchmaking  Matchmaking        @relation(fields: [matchmakingId], references: [id])
+    stats        MatchStats?
+    events       MatchEvent[]
+    playerStats  PlayerMatchStats[]
+    reports      Report[]
+    LootBoxEvent LootBoxEvent[]
+}
+
+model MatchStats {
+    matchId          String @id
+    totalKills       Int
+    totalHeadshots   Int
+    durationMinutes  Int
+    playersAliveEnd  Int
+    teamWinnerId     String
+    vehiclesUsed     Int
+    reportsCount     Int
+    bansDuringMatch  Int
+    averageLatencyMs Float
+
+    match Match @relation(fields: [matchId], references: [id])
+}
+
+model MatchEvent {
+    id                Int      @id @default(autoincrement())
+    matchId           String
+    timestamp         DateTime
+    elapsedSeconds    Int
+    eventType         String
+    actorPlayerId     String?
+    targetPlayerId    String?
+    details           Json
+    playersAlive      Int
+    playersDead       Int
+    playersSpectating Int
+    teamsAlive        Int
+    teamsEliminated   Int
+    teamsSpectating   Int
+    vehicleId         Int?
+
+    match   Match    @relation(fields: [matchId], references: [id])
+    actor   Player?  @relation("ActorPlayer", fields: [actorPlayerId], references: [id])
+    target  Player?  @relation("TargetPlayer", fields: [targetPlayerId], references: [id])
+    vehicle Vehicle? @relation(fields: [vehicleId], references: [id])
+}
+
+model PlayerMatchStats {
+    id             Int     @id @default(autoincrement())
+    playerId       String
+    matchId        String
+    kills          Int
+    deaths         Int
+    headshots      Int
+    assists        Int
+    shots          Int
+    misses         Int
+    scorePerMinute Float
+    timePlayed     Float
+    win            Boolean
+    position       Int
+    loadoutId      Int
+    operatorId     Int
+
+    player   Player   @relation(fields: [playerId], references: [id])
+    match    Match    @relation(fields: [matchId], references: [id])
+    loadout  Loadout  @relation(fields: [loadoutId], references: [id])
+    operator Operator @relation(fields: [operatorId], references: [id])
+}
+
+model Matchmaking {
+    id              String   @id @default(uuid())
+    createdAt       DateTime
+    averageKdRatio  Float
+    averageLevel    Float
+    matchmakingType String
+    regionId        Int
+
+    region  Region              @relation(fields: [regionId], references: [id])
+    matches Match[]
+    players MatchmakingPlayer[]
+}
+
+model MatchmakingPlayer {
+    matchmakingId String
+    playerId      String
+    skillRating   Float
+    latencyMs     Int
+    isHacker      Boolean
+
+    matchmaking Matchmaking @relation(fields: [matchmakingId], references: [id])
+    player      Player      @relation(fields: [playerId], references: [id])
+
+    @@id([matchmakingId, playerId])
+}
+
+model Contract {
+    id             Int     @id @default(autoincrement())
+    name           String
+    description    String?
+    rewardCash     Int
+    rewardItemType String
+
+    mapContracts MapContract[]
+}
+
+model MapContract {
+    id            Int  @id @default(autoincrement())
+    mapId         Int
+    contractId    Int
+    spawnLocation Json
+
+    map      Map      @relation(fields: [mapId], references: [id])
+    contract Contract @relation(fields: [contractId], references: [id])
+}
+
+model BuyStation {
+    id          Int     @id @default(autoincrement())
+    type        String
+    description String?
+
+    mapBuyStations MapBuyStation[]
+}
+
+model MapBuyStation {
+    id            Int  @id @default(autoincrement())
+    mapId         Int
+    buyStationId  Int
+    spawnLocation Json
+
+    map        Map        @relation(fields: [mapId], references: [id])
+    buyStation BuyStation @relation(fields: [buyStationId], references: [id])
+}
+
+model LootBoxType {
+    id    Int    @id @default(autoincrement())
+    name  String
+    tier  String
+    color String
+
+    contents      LootBoxContent[]
+    mapLootBoxes  MapLootBox[]
+    lootBoxEvents LootBoxEvent[]
+}
+
+model LootBoxContent {
+    id            Int    @id @default(autoincrement())
+    lootBoxTypeId Int
+    contentType   String
+    minQuantity   Int
+    maxQuantity   Int
+
+    lootBoxType LootBoxType @relation(fields: [lootBoxTypeId], references: [id])
+}
+
+model MapLootBox {
+    id            Int  @id @default(autoincrement())
+    mapId         Int
+    lootBoxTypeId Int
+    spawnLocation Json
+
+    map          Map            @relation(fields: [mapId], references: [id])
+    lootBoxType  LootBoxType    @relation(fields: [lootBoxTypeId], references: [id])
+    LootBoxEvent LootBoxEvent[]
+}
+
+model LootBoxEvent {
+    id            Int      @id @default(autoincrement())
+    playerId      String
+    matchId       String?
+    mapLootBoxId  Int
+    timestamp     DateTime
+    lootBoxTypeId Int
+    contentType   String
+    loadoutId     Int?
+    details       Json?
+
+    player      Player      @relation(fields: [playerId], references: [id])
+    match       Match?      @relation(fields: [matchId], references: [id])
+    mapLootBox  MapLootBox  @relation(fields: [mapLootBoxId], references: [id])
+    lootBoxType LootBoxType @relation(fields: [lootBoxTypeId], references: [id])
+    loadout     Loadout?    @relation(fields: [loadoutId], references: [id])
+}
+
+model Report {
+    id         Int      @id @default(autoincrement())
+    reporterId String
+    reportedId String
+    matchId    String
+    reason     String
+    timestamp  DateTime
+    details    Json
+
+    reporter Player @relation("ReportsMade", fields: [reporterId], references: [id])
+    reported Player @relation("ReportsReceived", fields: [reportedId], references: [id])
+    match    Match  @relation(fields: [matchId], references: [id])
+}
+
+model Ban {
+    id            Int      @id @default(autoincrement())
+    playerId      String
+    reason        String
+    timestamp     DateTime
+    durationHours Int
+    appealStatus  String
+
+    player Player @relation(fields: [playerId], references: [id])
+}
