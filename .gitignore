@@ -64,3 +64,4 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 docker-compose.override.yml
 neo4j_data/
 neo4j_logs/
+/generated/prisma
