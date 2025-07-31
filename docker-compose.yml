@@ -10,13 +10,13 @@ services:
             POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
             POSTGRES_DB: ${POSTGRES_DB}
         ports:
-        - "5432:5432"
+            - '5432:5432'
         volumes:
-        - postgres_data:/var/lib/postgresql/data
+            - postgres_data:/var/lib/postgresql/data
 
     neo4j:
         image: neo4j:5.15.0-community
-        container_name: neo4j-anti-cheat
+        container_name: warzone-neo4j
         restart: unless-stopped
         ports:
             - '7474:7474' # Web UI

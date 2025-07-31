@@ -2,29 +2,31 @@
 import { PrismaClient } from '@prisma/client';
 import { clearDatabase } from './clear';
 
-import { platforms } from './datasets/platforms';
-import { regions } from './datasets/regions';
-import { locations } from './datasets/locations';
-import { hardwareConfigs } from './datasets/hardware';
-import { softwareVersions } from './datasets/softwaresVersions';
-import { perks } from './datasets/perks';
-import { perkPackages } from './datasets/perkPackages';
-import { weapons } from './datasets/weapons';
-import { maps } from './datasets/maps';
-import { gameModes } from './datasets/gameModes';
-import { teamSizeOptions } from './datasets/teamSizeOptions';
-import { gameModeTeamSizes } from './datasets/gameModeTeamSizes';
-import { contracts } from './datasets/contracts';
-import { mapContracts } from './datasets/mapContracts';
-import { buyStations } from './datasets/buyStations';
-import { mapBuyStations } from './datasets/mapBuyStations';
-import { lootBoxTypes } from './datasets/lootBoxTypes';
-import { lootBoxContents } from './datasets/lootBoxContents';
-import { mapLootBoxes } from './datasets/mapLootBoxes';
-import { vehicles } from './datasets/vehicles';
-import { mapVehicles } from './datasets/mapVehicles';
-import { operators } from './datasets/operators';
-import { loadouts } from './datasets/loadouts';
+import {
+    platforms,
+    regions,
+    locations,
+    hardwareConfigs,
+    softwareVersions,
+    perks,
+    perkPackages,
+    weapons,
+    maps,
+    gameModes,
+    teamSizeOptions,
+    gameModeTeamSizes,
+    contracts,
+    mapContracts,
+    buyStations,
+    mapBuyStations,
+    lootBoxTypes,
+    lootBoxContents,
+    mapLootBoxes,
+    vehicles,
+    mapVehicles,
+    operators,
+    loadouts
+} from '../../shared/datasets';
 
 const prisma = new PrismaClient();
 

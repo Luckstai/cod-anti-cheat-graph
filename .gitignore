@@ -65,3 +65,6 @@ docker-compose.override.yml
 neo4j_data/
 neo4j_logs/
 /generated/prisma
+
+# Roteiro de apresentação
+roteiro.md
