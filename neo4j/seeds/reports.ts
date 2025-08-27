@@ -17,7 +17,7 @@ export async function createReports(
         const match = faker.helpers.arrayElement(matches);
         await txc.run(
             `MATCH (a:Player {id: $reporterId}), (b:Player {id: $reportedId}), (m:Match {id: $matchId})
-       CREATE (a)-[:REPORTED {reason: $reason, timestamp: datetime($timestamp)}]->(b)
+       CREATE (a)-[:REPORTED {reason: $reason, timestamp: datetime($timestamp), strength: $strength}]->(b)
        CREATE (r:Report {id: $id, reason: $reason, timestamp: datetime($timestamp)})
        CREATE (b)-[:RECEIVED_REPORT]->(r)
        CREATE (m)-[:HAS_REPORT]->(r)`,
@@ -32,7 +32,8 @@ export async function createReports(
                     'Toxic',
                     'Griefing'
                 ]),
-                timestamp: faker.date.recent({ days: 30 }).toISOString()
+                timestamp: faker.date.recent({ days: 30 }).toISOString(),
+                strength: faker.number.float({ min: 0.1, max: 0.4 })
             }
         );
     }

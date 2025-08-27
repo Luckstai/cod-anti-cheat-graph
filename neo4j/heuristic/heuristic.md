@@ -1,0 +1,463 @@
+# Heurísticas Anti‑Cheat — Regras & Queries (Neo4j)
+
+> **Convenções**
+>
+> - **Player** tem agregados persistidos: `kdAgg`, `matchesAgg`, `killsAgg`, `deathsAgg`, `hsRateAgg`, `accAvg`, `spmAvg`.
+> - **Partida** por jogador (relação `[:PLAYED_IN]`) tem `kd`, `kills`, `deaths`, `headshots`, `accuracy`, `scorePerMinute`, `startTime` etc.
+> - Ao “marcar suspeitos”, adicionamos **label `:Suspect`** no `Player` e atualizamos:
+>
+>     - `p.suspectRules` (lista de ids de regras acionadas, sem duplicar)
+>     - `p.suspectSignals` (contador de regras acionadas)
+>     - `p.suspectUpdatedAt` (timestamp)
+>
+> **Padrão para marcar suspeitos (sem APOC):**
+>
+> ```cypher
+> // Exemplo de uso: WITH 'RULE_ID' AS RULE MATCH (p:Player) WHERE ...
+> WITH p, coalesce(p.suspectRules, []) AS rules, RULE
+> SET p:Suspect,
+>     p.suspectRules   = CASE WHEN RULE IN rules THEN rules ELSE rules + RULE END,
+>     p.suspectSignals = coalesce(p.suspectSignals,0) + CASE WHEN RULE IN rules THEN 0 ELSE 1 END,
+>     p.suspectUpdatedAt = datetime()
+> ```
+>
+> **(Opcional) Limpar marcações antes de reavaliar:**
+>
+> ```cypher
+> MATCH (p:Suspect)
+> REMOVE p:Suspect
+> SET p.suspectRules = [], p.suspectSignals = 0, p.suspectUpdatedAt = datetime()
+> RETURN count(p) AS resetados;
+> ```
+
+---
+
+## 1) KD Global ≥ 6 (mín. 8 partidas)
+
+**Descrição**
+Jogadores com desempenho extremamente acima da média medido por **KD global**. Usa agregados persistidos do `Player`.
+
+**Perguntas respondidas**
+
+- Quem são os _outliers_ por KD no período total?
+- Com quantas partidas e qual o volume de kills/deaths?
+
+**Tabular**
+
+```cypher
+WITH 6.0 AS KD_MIN, 8 AS MIN_MATCHES
+MATCH (p:Player)
+WHERE p.kdAgg >= KD_MIN AND p.matchesAgg >= MIN_MATCHES
+RETURN p.username AS player,
+       p.matchesAgg AS matches,
+       p.killsAgg AS kills,
+       p.deathsAgg AS deaths,
+       round(p.kdAgg,2) AS kd
+ORDER BY kd DESC
+LIMIT 100;
+```
+
+**Grafo**
+
+```cypher
+WITH 6.0 AS KD_MIN, 8 AS MIN_MATCHES
+MATCH (p:Player)
+WHERE p.kdAgg >= KD_MIN AND p.matchesAgg >= MIN_MATCHES
+WITH collect(p)[0..25] AS suspects
+MATCH (p:Player)-[r:PLAYED_IN]->(m:Match)
+WHERE p IN suspects
+RETURN p, r, m
+LIMIT 1000;
+```
+
+**Marcar suspeitos**
+
+```cypher
+WITH 6.0 AS KD_MIN, 8 AS MIN_MATCHES, 'RULE_KD_GE_6' AS RULE
+MATCH (p:Player)
+WHERE p.kdAgg >= KD_MIN AND p.matchesAgg >= MIN_MATCHES
+WITH p, coalesce(p.suspectRules, []) AS rules, RULE
+SET p:Suspect,
+    p.suspectRules   = CASE WHEN RULE IN rules THEN rules ELSE rules + RULE END,
+    p.suspectSignals = coalesce(p.suspectSignals,0) + CASE WHEN RULE IN rules THEN 0 ELSE 1 END,
+    p.suspectUpdatedAt = datetime()
+RETURN count(p) AS marked;
+```
+
+---
+
+## 2) Headshot Rate ≥ 0.6 (mín. 60 kills)
+
+**Descrição**
+Headshot por kill muito alto sugere auxílio de mira. Usa `hsRateAgg = sum(headshots)/sum(kills)`.
+
+**Perguntas respondidas**
+
+- Quem tem proporção de **headshots** anormalmente alta?
+- Em que nível de volume de kills essa taxa acontece?
+
+**Tabular**
+
+```cypher
+WITH 0.60 AS HSR_MIN, 60 AS MIN_KILLS
+MATCH (p:Player)
+WHERE p.hsRateAgg >= HSR_MIN AND p.killsAgg >= MIN_KILLS
+RETURN p.username AS player, p.killsAgg AS kills, round(p.hsRateAgg,3) AS hsRate
+ORDER BY hsRate DESC, kills DESC
+LIMIT 100;
+```
+
+**Grafo**
+
+```cypher
+WITH 0.60 AS HSR_MIN, 60 AS MIN_KILLS
+MATCH (p:Player)
+WHERE p.hsRateAgg >= HSR_MIN AND p.killsAgg >= MIN_KILLS
+WITH collect(p)[0..25] AS suspects
+MATCH (p:Player)-[r:PLAYED_IN]->(m:Match)
+WHERE p IN suspects
+RETURN p, r, m
+LIMIT 1000;
+```
+
+**Marcar suspeitos**
+
+```cypher
+WITH 0.60 AS HSR_MIN, 60 AS MIN_KILLS, 'RULE_HSR_GE_0_6' AS RULE
+MATCH (p:Player)
+WHERE p.hsRateAgg >= HSR_MIN AND p.killsAgg >= MIN_KILLS
+WITH p, coalesce(p.suspectRules, []) AS rules, RULE
+SET p:Suspect,
+    p.suspectRules   = CASE WHEN RULE IN rules THEN rules ELSE rules + RULE END,
+    p.suspectSignals = coalesce(p.suspectSignals,0) + CASE WHEN RULE IN rules THEN 0 ELSE 1 END,
+    p.suspectUpdatedAt = datetime()
+RETURN count(p) AS marked;
+```
+
+---
+
+## 3) Accuracy Média ≥ 0.8 (mín. 10 partidas)
+
+**Descrição**
+Média de **accuracy** muito alta e consistente pode indicar auxílio. Usa `accAvg`.
+
+**Perguntas respondidas**
+
+- Quem mantém **accuracy** extrema por muitas partidas?
+- Há dominância por tipo de **inputDevice**?
+
+**Tabular**
+
+```cypher
+WITH 0.80 AS ACC_MIN, 10 AS MIN_MATCHES
+MATCH (p:Player)
+WHERE p.accAvg >= ACC_MIN AND p.matchesAgg >= MIN_MATCHES
+RETURN p.username AS player, p.matchesAgg AS matches, round(p.accAvg,3) AS accAvg, p.inputDevice AS device
+ORDER BY accAvg DESC, matches DESC
+LIMIT 100;
+```
+
+**Grafo**
+
+```cypher
+WITH 0.80 AS ACC_MIN, 10 AS MIN_MATCHES
+MATCH (p:Player)
+WHERE p.accAvg >= ACC_MIN AND p.matchesAgg >= MIN_MATCHES
+WITH collect(p)[0..25] AS suspects
+MATCH (p:Player)-[r:PLAYED_IN]->(m:Match)
+WHERE p IN suspects
+RETURN p, r, m
+LIMIT 1000;
+```
+
+**Marcar suspeitos**
+
+```cypher
+WITH 0.80 AS ACC_MIN, 10 AS MIN_MATCHES, 'RULE_ACC_AVG_GE_0_8' AS RULE
+MATCH (p:Player)
+WHERE p.accAvg >= ACC_MIN AND p.matchesAgg >= MIN_MATCHES
+WITH p, coalesce(p.suspectRules, []) AS rules, RULE
+SET p:Suspect,
+    p.suspectRules   = CASE WHEN RULE IN rules THEN rules ELSE rules + RULE END,
+    p.suspectSignals = coalesce(p.suspectSignals,0) + CASE WHEN RULE IN rules THEN 0 ELSE 1 END,
+    p.suspectUpdatedAt = datetime()
+RETURN count(p) AS marked;
+```
+
+---
+
+## 4) Score Per Minute (SPM) Médio ≥ 350 (mín. 10 partidas)
+
+**Descrição**
+Produção de pontos por minuto muito acima do normal.
+
+**Perguntas respondidas**
+
+- Quem farma pontos em ritmo anormal?
+- Em quais modos/mapas esses jogadores aparecem?
+
+**Tabular**
+
+```cypher
+WITH 350.0 AS SPM_MIN, 10 AS MIN_MATCHES
+MATCH (p:Player)
+WHERE p.spmAvg >= SPM_MIN AND p.matchesAgg >= MIN_MATCHES
+RETURN p.username AS player, p.matchesAgg AS matches, round(p.spmAvg,1) AS spmAvg
+ORDER BY spmAvg DESC
+LIMIT 100;
+```
+
+**Grafo**
+
+```cypher
+WITH 350.0 AS SPM_MIN, 10 AS MIN_MATCHES
+MATCH (p:Player)
+WHERE p.spmAvg >= SPM_MIN AND p.matchesAgg >= MIN_MATCHES
+WITH collect(p)[0..25] AS suspects
+MATCH (p:Player)-[r:PLAYED_IN]->(m:Match)
+WHERE p IN suspects
+RETURN p, r, m
+LIMIT 1000;
+```
+
+**Marcar suspeitos**
+
+```cypher
+WITH 350.0 AS SPM_MIN, 10 AS MIN_MATCHES, 'RULE_SPM_AVG_GE_350' AS RULE
+MATCH (p:Player)
+WHERE p.spmAvg >= SPM_MIN AND p.matchesAgg >= MIN_MATCHES
+WITH p, coalesce(p.suspectRules, []) AS rules, RULE
+SET p:Suspect,
+    p.suspectRules   = CASE WHEN RULE IN rules THEN rules ELSE rules + RULE END,
+    p.suspectSignals = coalesce(p.suspectSignals,0) + CASE WHEN RULE IN rules THEN 0 ELSE 1 END,
+    p.suspectUpdatedAt = datetime()
+RETURN count(p) AS marked;
+```
+
+---
+
+## 5) Pico Temporal (48h) — KD Recente ≥ 2× Baseline
+
+**Descrição**
+Jogador que, nas **últimas 48h**, subiu de nível de performance (**KD**) para **≥ 2×** o KD global, com volume mínimo recente. Detecta picos possivelmente relacionados a ativação de cheat.
+
+**Perguntas respondidas**
+
+- Quem explodiu de performance recentemente?
+- Em quais partidas (últimas 48h) isso aconteceu?
+
+**Tabular**
+
+```cypher
+WITH datetime() - duration('P2D') AS since,
+     2.0 AS RATIO_MIN,
+     10 AS MIN_MATCHES_ALL,
+     3  AS MIN_MATCHES_NEW
+MATCH (p:Player)-[r:PLAYED_IN]->(:Match)
+WITH p, since,
+     sum(CASE WHEN r.startTime >= since THEN r.kills  ELSE 0 END) AS K_new,
+     sum(CASE WHEN r.startTime >= since THEN r.deaths ELSE 0 END) AS D_new,
+     sum(r.kills)  AS K_all,
+     sum(r.deaths) AS D_all,
+     sum(CASE WHEN r.startTime >= since THEN 1 ELSE 0 END) AS matches_new,
+     count(r) AS matches_all
+WITH p, matches_all, matches_new,
+     CASE WHEN D_all=0 THEN toFloat(K_all) ELSE toFloat(K_all)/toFloat(D_all) END AS KD_all,
+     CASE WHEN matches_new=0 OR (K_new=0 AND D_new=0)
+          THEN 0
+          ELSE CASE WHEN D_new=0 THEN toFloat(K_new) ELSE toFloat(K_new)/toFloat(D_new) END END AS KD_new
+WITH p, matches_all, matches_new, KD_all, KD_new,
+     CASE WHEN KD_all=0 THEN 0 ELSE KD_new/KD_all END AS spike
+WHERE matches_all >= MIN_MATCHES_ALL AND matches_new >= MIN_MATCHES_NEW AND spike >= RATIO_MIN
+RETURN p.username AS player, matches_all, matches_new, round(KD_all,2) AS kd_all, round(KD_new,2) AS kd_48h, round(spike,2) AS ratio
+ORDER BY ratio DESC, kd_48h DESC
+LIMIT 100;
+```
+
+**Grafo (foca nas últimas 48h)**
+
+```cypher
+WITH datetime() - duration('P2D') AS since,
+     2.0 AS RATIO_MIN,
+     10 AS MIN_MATCHES_ALL,
+     3  AS MIN_MATCHES_NEW
+MATCH (p:Player)-[r:PLAYED_IN]->(:Match)
+WITH p, since,
+     sum(CASE WHEN r.startTime >= since THEN r.kills  ELSE 0 END) AS K_new,
+     sum(CASE WHEN r.startTime >= since THEN r.deaths ELSE 0 END) AS D_new,
+     sum(r.kills)  AS K_all,
+     sum(r.deaths) AS D_all,
+     sum(CASE WHEN r.startTime >= since THEN 1 ELSE 0 END) AS matches_new,
+     count(r) AS matches_all
+WITH p, since, matches_all, matches_new,
+     CASE WHEN D_all=0 THEN toFloat(K_all) ELSE toFloat(K_all)/toFloat(D_all) END AS KD_all,
+     CASE WHEN matches_new=0 OR (K_new=0 AND D_new=0)
+          THEN 0
+          ELSE CASE WHEN D_new=0 THEN toFloat(K_new) ELSE toFloat(K_new)/toFloat(D_new) END END AS KD_new
+WITH p, since, matches_all, matches_new, KD_all, KD_new,
+     CASE WHEN KD_all=0 THEN 0 ELSE KD_new/KD_all END AS spike
+WHERE matches_all >= MIN_MATCHES_ALL AND matches_new >= MIN_MATCHES_NEW AND spike >= RATIO_MIN
+WITH collect(p)[0..25] AS suspects, since
+MATCH (p:Player)-[r:PLAYED_IN]->(m:Match)
+WHERE p IN suspects AND r.startTime >= since
+RETURN p, r, m
+LIMIT 1000;
+```
+
+**Marcar suspeitos (e persistir métricas recentes)**
+
+```cypher
+WITH datetime() - duration('P2D') AS since,
+     2.0 AS RATIO_MIN,
+     10 AS MIN_MATCHES_ALL,
+     3  AS MIN_MATCHES_NEW,
+     'RULE_KD_SPIKE_48H_GE_2X' AS RULE
+MATCH (p:Player)-[r:PLAYED_IN]->(:Match)
+WITH p, since,
+     sum(CASE WHEN r.startTime >= since THEN r.kills  ELSE 0 END) AS K_new,
+     sum(CASE WHEN r.startTime >= since THEN r.deaths ELSE 0 END) AS D_new,
+     sum(r.kills)  AS K_all,
+     sum(r.deaths) AS D_all,
+     sum(CASE WHEN r.startTime >= since THEN 1 ELSE 0 END) AS matches_new,
+     count(r) AS matches_all
+WITH p, matches_all, matches_new,
+     CASE WHEN D_all=0 THEN toFloat(K_all) ELSE toFloat(K_all)/toFloat(D_all) END AS KD_all,
+     CASE WHEN matches_new=0 OR (K_new=0 AND D_new=0)
+          THEN 0
+          ELSE CASE WHEN D_new=0 THEN toFloat(K_new) ELSE toFloat(K_new)/toFloat(D_new) END END AS KD_new
+WITH p, matches_all, matches_new, KD_all, KD_new,
+     CASE WHEN KD_all=0 THEN 0 ELSE KD_new/KD_all END AS spike, RULE
+WHERE matches_all >= MIN_MATCHES_ALL AND matches_new >= MIN_MATCHES_NEW AND spike >= RATIO_MIN
+WITH p, KD_all, KD_new, spike, RULE, coalesce(p.suspectRules, []) AS rules
+SET p:Suspect,
+    p.kd48h = KD_new,
+    p.kdSpike48h = spike,
+    p.suspectRules   = CASE WHEN RULE IN rules THEN rules ELSE rules + RULE END,
+    p.suspectSignals = coalesce(p.suspectSignals,0) + CASE WHEN RULE IN rules THEN 0 ELSE 1 END,
+    p.suspectUpdatedAt = datetime()
+RETURN count(p) AS marked;
+```
+
+---
+
+## 6) Altamente Reportado (sinal social)
+
+**Descrição**
+Jogadores com muitos **reports** totais ou reports de **alta severidade**.
+
+**Perguntas respondidas**
+
+- Quem é repetidamente reportado pelos demais?
+- Quem acumula reports **high**?
+
+**Tabular**
+
+```cypher
+WITH 5 AS MIN_REPORTS, 2 AS MIN_HIGH
+MATCH (:Player)-[rep:REPORTED]->(p:Player)
+WITH p, count(rep) AS reports,
+     sum(CASE WHEN rep.severity='high' THEN 1 ELSE 0 END) AS highReports
+WHERE reports >= MIN_REPORTS OR highReports >= MIN_HIGH
+RETURN p.username AS player, reports, highReports
+ORDER BY highReports DESC, reports DESC
+LIMIT 100;
+```
+
+**Grafo (players e seus reportes mais recentes)**
+
+```cypher
+WITH 5 AS MIN_REPORTS, 2 AS MIN_HIGH
+MATCH (:Player)-[rep:REPORTED]->(p:Player)
+WITH p, count(rep) AS reports,
+     sum(CASE WHEN rep.severity='high' THEN 1 ELSE 0 END) AS highReports
+WHERE reports >= MIN_REPORTS OR highReports >= MIN_HIGH
+WITH p
+MATCH (reporter:Player)-[rep:REPORTED]->(p)
+WITH p, reporter, rep
+ORDER BY rep.timestamp DESC
+WITH p, collect({reporter: reporter, rep: rep})[0..30] AS lastReports
+UNWIND lastReports AS lr
+RETURN p, lr.reporter, lr.rep
+LIMIT 1000;
+```
+
+**Marcar suspeitos**
+
+```cypher
+WITH 5 AS MIN_REPORTS, 2 AS MIN_HIGH, 'RULE_REPORTS' AS RULE
+MATCH (:Player)-[rep:REPORTED]->(p:Player)
+WITH p, count(rep) AS reports,
+     sum(CASE WHEN rep.severity='high' THEN 1 ELSE 0 END) AS highReports, RULE
+WHERE reports >= MIN_REPORTS OR highReports >= MIN_HIGH
+WITH p, RULE, coalesce(p.suspectRules, []) AS rules
+SET p:Suspect,
+    p.reportsCount   = coalesce(p.reportsCount,0) + 0, // opcional manter agregado
+    p.suspectRules   = CASE WHEN RULE IN rules THEN rules ELSE rules + RULE END,
+    p.suspectSignals = coalesce(p.suspectSignals,0) + CASE WHEN RULE IN rules THEN 0 ELSE 1 END,
+    p.suspectUpdatedAt = datetime()
+RETURN count(p) AS marked;
+```
+
+---
+
+## 7) Conta Nova com Performance Alta
+
+**Descrição**
+Jogador **recente** (criado há ≤ 7 dias) **ou** com **poucas horas jogadas** (≤ 5h) exibindo **KD ≥ 3**. Indica possível _smurf_ ou boost suspeito.
+
+**Perguntas respondidas**
+
+- Quem começou agora e já tem performance anormal?
+- Em quais modos/mapas eles apareceram?
+
+**Tabular**
+
+```cypher
+WITH datetime() - duration('P7D') AS since, 5.0 AS HOURS_MAX, 3.0 AS KD_MIN, 5 AS MIN_MATCHES
+MATCH (p:Player)
+WHERE (p.createdAt >= since OR p.timePlayed <= HOURS_MAX)
+  AND p.kdAgg >= KD_MIN
+  AND p.matchesAgg >= MIN_MATCHES
+RETURN p.username AS player, p.timePlayed AS hours, p.matchesAgg AS matches, round(p.kdAgg,2) AS kd
+ORDER BY kd DESC, matches DESC
+LIMIT 100;
+```
+
+**Grafo**
+
+```cypher
+WITH datetime() - duration('P7D') AS since, 5.0 AS HOURS_MAX, 3.0 AS KD_MIN, 5 AS MIN_MATCHES
+MATCH (p:Player)
+WHERE (p.createdAt >= since OR p.timePlayed <= HOURS_MAX)
+  AND p.kdAgg >= KD_MIN
+  AND p.matchesAgg >= MIN_MATCHES
+WITH collect(p)[0..25] AS suspects
+MATCH (p:Player)-[r:PLAYED_IN]->(m:Match)
+WHERE p IN suspects
+RETURN p, r, m
+LIMIT 1000;
+```
+
+**Marcar suspeitos**
+
+```cypher
+WITH datetime() - duration('P7D') AS since, 5.0 AS HOURS_MAX, 3.0 AS KD_MIN, 5 AS MIN_MATCHES, 'RULE_NEW_ACCOUNT_STRONG' AS RULE
+MATCH (p:Player)
+WHERE (p.createdAt >= since OR p.timePlayed <= HOURS_MAX)
+  AND p.kdAgg >= KD_MIN
+  AND p.matchesAgg >= MIN_MATCHES
+WITH p, RULE, coalesce(p.suspectRules, []) AS rules
+SET p:Suspect,
+    p.suspectRules   = CASE WHEN RULE IN rules THEN rules ELSE rules + RULE END,
+    p.suspectSignals = coalesce(p.suspectSignals,0) + CASE WHEN RULE IN rules THEN 0 ELSE 1 END,
+    p.suspectUpdatedAt = datetime()
+RETURN count(p) AS marked;
+```
+
+---
+
+## Observações finais
+
+- Os _thresholds_ (ex.: `KD_MIN`, `HSR_MIN`, `SPM_MIN`) são **ajustáveis** por modo de jogo, mapa ou janela temporal.
+- Para evitar _overfitting_, priorize **mínimos de volume** (`MIN_MATCHES`, `MIN_KILLS`).
+- Estas regras podem alimentar um **score composto** (e.g., `p.suspectSignals`) e servir de _seeds_ para GDS (similaridade, comunidades, anomalias).

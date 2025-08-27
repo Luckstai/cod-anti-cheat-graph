@@ -160,7 +160,8 @@ async function createPlayerMatchRelationships() {
                 headshots: toInteger(rand() * 10), 
                 assists: toInteger(rand() * 8), 
                 scorePerMinute: rand() * 400 + 50, 
-                timePlayed: rand() * 25 + 5
+                timePlayed: rand() * 25 + 5,
+                strength: rand() * 0.5 + 0.5
             }]->(m)
         `);
     } finally {
@@ -429,7 +430,7 @@ async function createPlayerPlayerRelationships() {
             WITH p1, p2 LIMIT 2000
             CREATE (p1)-[:PLAYER_RELATIONSHIP {
                 type: CASE WHEN rand() < 0.5 THEN 'friend' ELSE 'rival' END,
-                strength: rand() * 100,
+                strength: rand() * 0.8 + 0.2,
                 lastInteraction: datetime()
             }]->(p2)
         `);
