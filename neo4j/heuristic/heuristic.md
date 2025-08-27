@@ -4,30 +4,43 @@
 >
 > - **Player** tem agregados persistidos: `kdAgg`, `matchesAgg`, `killsAgg`, `deathsAgg`, `hsRateAgg`, `accAvg`, `spmAvg`.
 > - **Partida** por jogador (relação `[:PLAYED_IN]`) tem `kd`, `kills`, `deaths`, `headshots`, `accuracy`, `scorePerMinute`, `startTime` etc.
+> - O **catálogo de regras** já existe no seed como nós `:Rule` com `r.id` e `r.type ∈ {'heuristic','gds'}`. Heurísticas usam prefixo **`RULE_HEUR_*`**.
 > - Ao “marcar suspeitos”, adicionamos **label `:Suspect`** no `Player` e atualizamos:
 >
 >     - `p.suspectRules` (lista de ids de regras acionadas, sem duplicar)
 >     - `p.suspectSignals` (contador de regras acionadas)
 >     - `p.suspectUpdatedAt` (timestamp)
 >
-> **Padrão para marcar suspeitos (sem APOC):**
+> **Padrão para marcar suspeitos (linka ao catálogo existente):**
 >
 > ```cypher
-> // Exemplo de uso: WITH 'RULE_ID' AS RULE MATCH (p:Player) WHERE ...
-> WITH p, coalesce(p.suspectRules, []) AS rules, RULE
+> // Ex.: WITH 'RULE_HEUR_KD_GE_6' AS RULE MATCH (p:Player) WHERE ...
+> MATCH (r:Rule {id: RULE})
+> WITH p, r, coalesce(p.suspectRules, []) AS rules, RULE
 > SET p:Suspect,
 >     p.suspectRules   = CASE WHEN RULE IN rules THEN rules ELSE rules + RULE END,
 >     p.suspectSignals = coalesce(p.suspectSignals,0) + CASE WHEN RULE IN rules THEN 0 ELSE 1 END,
 >     p.suspectUpdatedAt = datetime()
+> MERGE (p)-[rel:FLAGGED_BY_RULE]->(r)
+> ON CREATE SET rel.firstSeenAt = datetime()
+> SET rel.lastSeenAt = datetime();
 > ```
 >
-> **(Opcional) Limpar marcações antes de reavaliar:**
+> **(Opcional) Limpar marcações antes de reavaliar** (não remove o catálogo `:Rule`):
 >
 > ```cypher
 > MATCH (p:Suspect)
 > REMOVE p:Suspect
 > SET p.suspectRules = [], p.suspectSignals = 0, p.suspectUpdatedAt = datetime()
 > RETURN count(p) AS resetados;
+> ```
+>
+> **(Checagem) Ver catálogo de regras carregado:**
+>
+> ```cypher
+> MATCH (r:Rule)
+> RETURN r.id AS id, r.title AS title, r.type AS type
+> ORDER BY id;
 > ```
 
 ---
@@ -70,18 +83,21 @@ RETURN p, r, m
 LIMIT 1000;
 ```
 
-**Marcar suspeitos**
+**Marcar suspeitos (catálogo: `RULE_HEUR_KD_GE_6`)**
 
 ```cypher
-WITH 6.0 AS KD_MIN, 8 AS MIN_MATCHES, 'RULE_KD_GE_6' AS RULE
+WITH 6.0 AS KD_MIN, 8 AS MIN_MATCHES, 'RULE_HEUR_KD_GE_6' AS RULE
 MATCH (p:Player)
 WHERE p.kdAgg >= KD_MIN AND p.matchesAgg >= MIN_MATCHES
-WITH p, coalesce(p.suspectRules, []) AS rules, RULE
+MATCH (r:Rule {id: RULE})
+WITH p, r, RULE, coalesce(p.suspectRules, []) AS rules
 SET p:Suspect,
     p.suspectRules   = CASE WHEN RULE IN rules THEN rules ELSE rules + RULE END,
     p.suspectSignals = coalesce(p.suspectSignals,0) + CASE WHEN RULE IN rules THEN 0 ELSE 1 END,
     p.suspectUpdatedAt = datetime()
-RETURN count(p) AS marked;
+MERGE (p)-[rel:FLAGGED_BY_RULE]->(r)
+ON CREATE SET rel.firstSeenAt = datetime()
+SET rel.lastSeenAt = datetime();
 ```
 
 ---
@@ -120,18 +136,21 @@ RETURN p, r, m
 LIMIT 1000;
 ```
 
-**Marcar suspeitos**
+**Marcar suspeitos (catálogo: `RULE_HEUR_HSR_GE_0_6`)**
 
 ```cypher
-WITH 0.60 AS HSR_MIN, 60 AS MIN_KILLS, 'RULE_HSR_GE_0_6' AS RULE
+WITH 0.60 AS HSR_MIN, 60 AS MIN_KILLS, 'RULE_HEUR_HSR_GE_0_6' AS RULE
 MATCH (p:Player)
 WHERE p.hsRateAgg >= HSR_MIN AND p.killsAgg >= MIN_KILLS
-WITH p, coalesce(p.suspectRules, []) AS rules, RULE
+MATCH (r:Rule {id: RULE})
+WITH p, r, RULE, coalesce(p.suspectRules, []) AS rules
 SET p:Suspect,
     p.suspectRules   = CASE WHEN RULE IN rules THEN rules ELSE rules + RULE END,
     p.suspectSignals = coalesce(p.suspectSignals,0) + CASE WHEN RULE IN rules THEN 0 ELSE 1 END,
     p.suspectUpdatedAt = datetime()
-RETURN count(p) AS marked;
+MERGE (p)-[rel:FLAGGED_BY_RULE]->(r)
+ON CREATE SET rel.firstSeenAt = datetime()
+SET rel.lastSeenAt = datetime();
 ```
 
 ---
@@ -170,18 +189,21 @@ RETURN p, r, m
 LIMIT 1000;
 ```
 
-**Marcar suspeitos**
+**Marcar suspeitos (catálogo: `RULE_HEUR_ACC_AVG_GE_0_8`)**
 
 ```cypher
-WITH 0.80 AS ACC_MIN, 10 AS MIN_MATCHES, 'RULE_ACC_AVG_GE_0_8' AS RULE
+WITH 0.80 AS ACC_MIN, 10 AS MIN_MATCHES, 'RULE_HEUR_ACC_AVG_GE_0_8' AS RULE
 MATCH (p:Player)
 WHERE p.accAvg >= ACC_MIN AND p.matchesAgg >= MIN_MATCHES
-WITH p, coalesce(p.suspectRules, []) AS rules, RULE
+MATCH (r:Rule {id: RULE})
+WITH p, r, RULE, coalesce(p.suspectRules, []) AS rules
 SET p:Suspect,
     p.suspectRules   = CASE WHEN RULE IN rules THEN rules ELSE rules + RULE END,
     p.suspectSignals = coalesce(p.suspectSignals,0) + CASE WHEN RULE IN rules THEN 0 ELSE 1 END,
     p.suspectUpdatedAt = datetime()
-RETURN count(p) AS marked;
+MERGE (p)-[rel:FLAGGED_BY_RULE]->(r)
+ON CREATE SET rel.firstSeenAt = datetime()
+SET rel.lastSeenAt = datetime();
 ```
 
 ---
@@ -220,18 +242,21 @@ RETURN p, r, m
 LIMIT 1000;
 ```
 
-**Marcar suspeitos**
+**Marcar suspeitos (catálogo: `RULE_HEUR_SPM_AVG_GE_350`)**
 
 ```cypher
-WITH 350.0 AS SPM_MIN, 10 AS MIN_MATCHES, 'RULE_SPM_AVG_GE_350' AS RULE
+WITH 350.0 AS SPM_MIN, 10 AS MIN_MATCHES, 'RULE_HEUR_SPM_AVG_GE_350' AS RULE
 MATCH (p:Player)
 WHERE p.spmAvg >= SPM_MIN AND p.matchesAgg >= MIN_MATCHES
-WITH p, coalesce(p.suspectRules, []) AS rules, RULE
+MATCH (r:Rule {id: RULE})
+WITH p, r, RULE, coalesce(p.suspectRules, []) AS rules
 SET p:Suspect,
     p.suspectRules   = CASE WHEN RULE IN rules THEN rules ELSE rules + RULE END,
     p.suspectSignals = coalesce(p.suspectSignals,0) + CASE WHEN RULE IN rules THEN 0 ELSE 1 END,
     p.suspectUpdatedAt = datetime()
-RETURN count(p) AS marked;
+MERGE (p)-[rel:FLAGGED_BY_RULE]->(r)
+ON CREATE SET rel.firstSeenAt = datetime()
+SET rel.lastSeenAt = datetime();
 ```
 
 ---
@@ -304,14 +329,14 @@ RETURN p, r, m
 LIMIT 1000;
 ```
 
-**Marcar suspeitos (e persistir métricas recentes)**
+**Marcar suspeitos (catálogo: `RULE_HEUR_KD_SPIKE_48H_GE_2X`)**
 
 ```cypher
 WITH datetime() - duration('P2D') AS since,
      2.0 AS RATIO_MIN,
      10 AS MIN_MATCHES_ALL,
      3  AS MIN_MATCHES_NEW,
-     'RULE_KD_SPIKE_48H_GE_2X' AS RULE
+     'RULE_HEUR_KD_SPIKE_48H_GE_2X' AS RULE
 MATCH (p:Player)-[r:PLAYED_IN]->(:Match)
 WITH p, since,
      sum(CASE WHEN r.startTime >= since THEN r.kills  ELSE 0 END) AS K_new,
@@ -328,14 +353,17 @@ WITH p, matches_all, matches_new,
 WITH p, matches_all, matches_new, KD_all, KD_new,
      CASE WHEN KD_all=0 THEN 0 ELSE KD_new/KD_all END AS spike, RULE
 WHERE matches_all >= MIN_MATCHES_ALL AND matches_new >= MIN_MATCHES_NEW AND spike >= RATIO_MIN
-WITH p, KD_all, KD_new, spike, RULE, coalesce(p.suspectRules, []) AS rules
+MATCH (r:Rule {id: RULE})
+WITH p, r, KD_new AS kd48h, spike, RULE, coalesce(p.suspectRules, []) AS rules
 SET p:Suspect,
-    p.kd48h = KD_new,
+    p.kd48h = kd48h,
     p.kdSpike48h = spike,
     p.suspectRules   = CASE WHEN RULE IN rules THEN rules ELSE rules + RULE END,
     p.suspectSignals = coalesce(p.suspectSignals,0) + CASE WHEN RULE IN rules THEN 0 ELSE 1 END,
     p.suspectUpdatedAt = datetime()
-RETURN count(p) AS marked;
+MERGE (p)-[rel:FLAGGED_BY_RULE]->(r)
+ON CREATE SET rel.firstSeenAt = datetime()
+SET rel.lastSeenAt = datetime();
 ```
 
 ---
@@ -381,21 +409,23 @@ RETURN p, lr.reporter, lr.rep
 LIMIT 1000;
 ```
 
-**Marcar suspeitos**
+**Marcar suspeitos (catálogo: `RULE_HEUR_REPORTS`)**
 
 ```cypher
-WITH 5 AS MIN_REPORTS, 2 AS MIN_HIGH, 'RULE_REPORTS' AS RULE
+WITH 5 AS MIN_REPORTS, 2 AS MIN_HIGH, 'RULE_HEUR_REPORTS' AS RULE
 MATCH (:Player)-[rep:REPORTED]->(p:Player)
 WITH p, count(rep) AS reports,
      sum(CASE WHEN rep.severity='high' THEN 1 ELSE 0 END) AS highReports, RULE
 WHERE reports >= MIN_REPORTS OR highReports >= MIN_HIGH
-WITH p, RULE, coalesce(p.suspectRules, []) AS rules
+MATCH (r:Rule {id: RULE})
+WITH p, r, RULE, coalesce(p.suspectRules, []) AS rules
 SET p:Suspect,
-    p.reportsCount   = coalesce(p.reportsCount,0) + 0, // opcional manter agregado
     p.suspectRules   = CASE WHEN RULE IN rules THEN rules ELSE rules + RULE END,
     p.suspectSignals = coalesce(p.suspectSignals,0) + CASE WHEN RULE IN rules THEN 0 ELSE 1 END,
     p.suspectUpdatedAt = datetime()
-RETURN count(p) AS marked;
+MERGE (p)-[rel:FLAGGED_BY_RULE]->(r)
+ON CREATE SET rel.firstSeenAt = datetime()
+SET rel.lastSeenAt = datetime();
 ```
 
 ---
@@ -438,20 +468,23 @@ RETURN p, r, m
 LIMIT 1000;
 ```
 
-**Marcar suspeitos**
+**Marcar suspeitos (catálogo: `RULE_HEUR_NEW_ACCOUNT_STRONG`)**
 
 ```cypher
-WITH datetime() - duration('P7D') AS since, 5.0 AS HOURS_MAX, 3.0 AS KD_MIN, 5 AS MIN_MATCHES, 'RULE_NEW_ACCOUNT_STRONG' AS RULE
+WITH datetime() - duration('P7D') AS since, 5.0 AS HOURS_MAX, 3.0 AS KD_MIN, 5 AS MIN_MATCHES, 'RULE_HEUR_NEW_ACCOUNT_STRONG' AS RULE
 MATCH (p:Player)
 WHERE (p.createdAt >= since OR p.timePlayed <= HOURS_MAX)
   AND p.kdAgg >= KD_MIN
   AND p.matchesAgg >= MIN_MATCHES
-WITH p, RULE, coalesce(p.suspectRules, []) AS rules
+MATCH (r:Rule {id: RULE})
+WITH p, r, RULE, coalesce(p.suspectRules, []) AS rules
 SET p:Suspect,
     p.suspectRules   = CASE WHEN RULE IN rules THEN rules ELSE rules + RULE END,
     p.suspectSignals = coalesce(p.suspectSignals,0) + CASE WHEN RULE IN rules THEN 0 ELSE 1 END,
     p.suspectUpdatedAt = datetime()
-RETURN count(p) AS marked;
+MERGE (p)-[rel:FLAGGED_BY_RULE]->(r)
+ON CREATE SET rel.firstSeenAt = datetime()
+SET rel.lastSeenAt = datetime();
 ```
 
 ---
@@ -461,3 +494,4 @@ RETURN count(p) AS marked;
 - Os _thresholds_ (ex.: `KD_MIN`, `HSR_MIN`, `SPM_MIN`) são **ajustáveis** por modo de jogo, mapa ou janela temporal.
 - Para evitar _overfitting_, priorize **mínimos de volume** (`MIN_MATCHES`, `MIN_KILLS`).
 - Estas regras podem alimentar um **score composto** (e.g., `p.suspectSignals`) e servir de _seeds_ para GDS (similaridade, comunidades, anomalias).
+- Como o **catálogo `:Rule`** já vem do seed, as queries de marcação usam `MATCH (r:Rule {id: ...})` e relacionam com `[:FLAGGED_BY_RULE]` — evitando criar regras fora do catálogo.
