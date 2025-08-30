@@ -276,25 +276,31 @@ Jogador que, nas **últimas 48h**, subiu de nível de performance (**KD**) para 
 ```cypher
 WITH datetime() - duration('P2D') AS since,
      2.0 AS RATIO_MIN,
-     10 AS MIN_MATCHES_ALL,
-     3  AS MIN_MATCHES_NEW
+     10  AS MIN_MATCHES_ALL,
+     3   AS MIN_MATCHES_NEW
 MATCH (p:Player)-[r:PLAYED_IN]->(:Match)
-WITH p, since,
+WITH p, since, RATIO_MIN, MIN_MATCHES_ALL, MIN_MATCHES_NEW,
      sum(CASE WHEN r.startTime >= since THEN r.kills  ELSE 0 END) AS K_new,
      sum(CASE WHEN r.startTime >= since THEN r.deaths ELSE 0 END) AS D_new,
      sum(r.kills)  AS K_all,
      sum(r.deaths) AS D_all,
      sum(CASE WHEN r.startTime >= since THEN 1 ELSE 0 END) AS matches_new,
      count(r) AS matches_all
-WITH p, matches_all, matches_new,
+WITH p, since, RATIO_MIN, MIN_MATCHES_ALL, MIN_MATCHES_NEW, matches_all, matches_new,
      CASE WHEN D_all=0 THEN toFloat(K_all) ELSE toFloat(K_all)/toFloat(D_all) END AS KD_all,
      CASE WHEN matches_new=0 OR (K_new=0 AND D_new=0)
           THEN 0
           ELSE CASE WHEN D_new=0 THEN toFloat(K_new) ELSE toFloat(K_new)/toFloat(D_new) END END AS KD_new
-WITH p, matches_all, matches_new, KD_all, KD_new,
+WITH p, since, RATIO_MIN, MIN_MATCHES_ALL, MIN_MATCHES_NEW, matches_all, matches_new, KD_all, KD_new,
      CASE WHEN KD_all=0 THEN 0 ELSE KD_new/KD_all END AS spike
-WHERE matches_all >= MIN_MATCHES_ALL AND matches_new >= MIN_MATCHES_NEW AND spike >= RATIO_MIN
-RETURN p.username AS player, matches_all, matches_new, round(KD_all,2) AS kd_all, round(KD_new,2) AS kd_48h, round(spike,2) AS ratio
+WHERE matches_all >= MIN_MATCHES_ALL
+  AND matches_new  >= MIN_MATCHES_NEW
+  AND spike       >= RATIO_MIN
+RETURN p.username AS player,
+       matches_all, matches_new,
+       round(KD_all,2) AS kd_all,
+       round(KD_new,2) AS kd_48h,
+       round(spike,2)  AS ratio
 ORDER BY ratio DESC, kd_48h DESC
 LIMIT 100;
 ```
@@ -304,24 +310,26 @@ LIMIT 100;
 ```cypher
 WITH datetime() - duration('P2D') AS since,
      2.0 AS RATIO_MIN,
-     10 AS MIN_MATCHES_ALL,
-     3  AS MIN_MATCHES_NEW
+     10  AS MIN_MATCHES_ALL,
+     3   AS MIN_MATCHES_NEW
 MATCH (p:Player)-[r:PLAYED_IN]->(:Match)
-WITH p, since,
+WITH p, since, RATIO_MIN, MIN_MATCHES_ALL, MIN_MATCHES_NEW,
      sum(CASE WHEN r.startTime >= since THEN r.kills  ELSE 0 END) AS K_new,
      sum(CASE WHEN r.startTime >= since THEN r.deaths ELSE 0 END) AS D_new,
      sum(r.kills)  AS K_all,
      sum(r.deaths) AS D_all,
      sum(CASE WHEN r.startTime >= since THEN 1 ELSE 0 END) AS matches_new,
      count(r) AS matches_all
-WITH p, since, matches_all, matches_new,
+WITH p, since, RATIO_MIN, MIN_MATCHES_ALL, MIN_MATCHES_NEW, matches_all, matches_new,
      CASE WHEN D_all=0 THEN toFloat(K_all) ELSE toFloat(K_all)/toFloat(D_all) END AS KD_all,
      CASE WHEN matches_new=0 OR (K_new=0 AND D_new=0)
           THEN 0
           ELSE CASE WHEN D_new=0 THEN toFloat(K_new) ELSE toFloat(K_new)/toFloat(D_new) END END AS KD_new
-WITH p, since, matches_all, matches_new, KD_all, KD_new,
+WITH p, since, RATIO_MIN, MIN_MATCHES_ALL, MIN_MATCHES_NEW, matches_all, matches_new, KD_all, KD_new,
      CASE WHEN KD_all=0 THEN 0 ELSE KD_new/KD_all END AS spike
-WHERE matches_all >= MIN_MATCHES_ALL AND matches_new >= MIN_MATCHES_NEW AND spike >= RATIO_MIN
+WHERE matches_all >= MIN_MATCHES_ALL
+  AND matches_new  >= MIN_MATCHES_NEW
+  AND spike       >= RATIO_MIN
 WITH collect(p)[0..25] AS suspects, since
 MATCH (p:Player)-[r:PLAYED_IN]->(m:Match)
 WHERE p IN suspects AND r.startTime >= since
@@ -334,27 +342,29 @@ LIMIT 1000;
 ```cypher
 WITH datetime() - duration('P2D') AS since,
      2.0 AS RATIO_MIN,
-     10 AS MIN_MATCHES_ALL,
-     3  AS MIN_MATCHES_NEW,
+     10  AS MIN_MATCHES_ALL,
+     3   AS MIN_MATCHES_NEW,
      'RULE_HEUR_KD_SPIKE_48H_GE_2X' AS RULE
 MATCH (p:Player)-[r:PLAYED_IN]->(:Match)
-WITH p, since,
+WITH p, since, RATIO_MIN, MIN_MATCHES_ALL, MIN_MATCHES_NEW, RULE,
      sum(CASE WHEN r.startTime >= since THEN r.kills  ELSE 0 END) AS K_new,
      sum(CASE WHEN r.startTime >= since THEN r.deaths ELSE 0 END) AS D_new,
      sum(r.kills)  AS K_all,
      sum(r.deaths) AS D_all,
      sum(CASE WHEN r.startTime >= since THEN 1 ELSE 0 END) AS matches_new,
      count(r) AS matches_all
-WITH p, matches_all, matches_new,
+WITH p, since, RATIO_MIN, MIN_MATCHES_ALL, MIN_MATCHES_NEW, RULE, matches_all, matches_new,
      CASE WHEN D_all=0 THEN toFloat(K_all) ELSE toFloat(K_all)/toFloat(D_all) END AS KD_all,
      CASE WHEN matches_new=0 OR (K_new=0 AND D_new=0)
           THEN 0
           ELSE CASE WHEN D_new=0 THEN toFloat(K_new) ELSE toFloat(K_new)/toFloat(D_new) END END AS KD_new
-WITH p, matches_all, matches_new, KD_all, KD_new,
-     CASE WHEN KD_all=0 THEN 0 ELSE KD_new/KD_all END AS spike, RULE
-WHERE matches_all >= MIN_MATCHES_ALL AND matches_new >= MIN_MATCHES_NEW AND spike >= RATIO_MIN
+WITH p, since, RATIO_MIN, MIN_MATCHES_ALL, MIN_MATCHES_NEW, RULE, matches_all, matches_new, KD_all, KD_new,
+     CASE WHEN KD_all=0 THEN 0 ELSE KD_new/KD_all END AS spike
+WHERE matches_all >= MIN_MATCHES_ALL
+  AND matches_new  >= MIN_MATCHES_NEW
+  AND spike       >= RATIO_MIN
 MATCH (r:Rule {id: RULE})
-WITH p, r, KD_new AS kd48h, spike, RULE, coalesce(p.suspectRules, []) AS rules
+WITH p, r, RULE, KD_new AS kd48h, spike, coalesce(p.suspectRules, []) AS rules
 SET p:Suspect,
     p.kd48h = kd48h,
     p.kdSpike48h = spike,
@@ -371,61 +381,77 @@ SET rel.lastSeenAt = datetime();
 ## 6) Altamente Reportado (sinal social)
 
 **Descrição**
-Jogadores com muitos **reports** totais ou reports de **alta severidade**.
+Jogadores com muitos **reports** totais.
 
 **Perguntas respondidas**
 
 - Quem é repetidamente reportado pelos demais?
-- Quem acumula reports **high**?
 
 **Tabular**
 
 ```cypher
-WITH 5 AS MIN_REPORTS, 2 AS MIN_HIGH
-MATCH (:Player)-[rep:REPORTED]->(p:Player)
-WITH p, count(rep) AS reports,
-     sum(CASE WHEN rep.severity='high' THEN 1 ELSE 0 END) AS highReports
-WHERE reports >= MIN_REPORTS OR highReports >= MIN_HIGH
-RETURN p.username AS player, reports, highReports
-ORDER BY highReports DESC, reports DESC
+WITH 'P7D' AS WIN, 5 AS MIN_REPORTS
+WITH datetime() - duration(WIN) AS since, MIN_REPORTS
+MATCH (reporter:Player)-[rep:REPORTED]->(p:Player)
+WHERE rep.timestamp >= since
+WITH p, MIN_REPORTS,
+     count(rep) AS reports7d,
+     count(DISTINCT reporter) AS uniqueReporters7d,
+     sum(CASE WHEN rep.severity = 'high' THEN 1 ELSE 0 END) AS highReports7d,
+     max(rep.timestamp) AS lastReportAt
+WHERE reports7d >= MIN_REPORTS
+WITH p, reports7d, uniqueReporters7d, highReports7d, lastReportAt,
+     CASE WHEN reports7d = 0
+          THEN 0.0
+          ELSE toFloat(highReports7d) / reports7d
+     END AS highRate7d
+RETURN p.username AS player,
+       reports7d,
+       uniqueReporters7d,
+       highReports7d,
+       round(highRate7d, 2) AS highRate7d,
+       lastReportAt
+ORDER BY reports7d DESC, uniqueReporters7d DESC, highReports7d DESC, lastReportAt DESC
 LIMIT 100;
 ```
 
 **Grafo (players e seus reportes mais recentes)**
 
 ```cypher
-WITH 5 AS MIN_REPORTS, 2 AS MIN_HIGH
+WITH 'P7D' AS WIN, 5 AS MIN_REPORTS
+WITH datetime() - duration(WIN) AS since, MIN_REPORTS
 MATCH (:Player)-[rep:REPORTED]->(p:Player)
-WITH p, count(rep) AS reports,
-     sum(CASE WHEN rep.severity='high' THEN 1 ELSE 0 END) AS highReports
-WHERE reports >= MIN_REPORTS OR highReports >= MIN_HIGH
-WITH p
-MATCH (reporter:Player)-[rep:REPORTED]->(p)
-WITH p, reporter, rep
+WHERE rep.timestamp >= since
+WITH p, since, MIN_REPORTS, count(rep) AS reports
+WHERE reports >= MIN_REPORTS
+WITH collect(p)[0..25] AS suspects, since
+MATCH (reporter:Player)-[rep:REPORTED]->(p:Player)
+WHERE p IN suspects AND rep.timestamp >= since
+RETURN reporter, rep, p
 ORDER BY rep.timestamp DESC
-WITH p, collect({reporter: reporter, rep: rep})[0..30] AS lastReports
-UNWIND lastReports AS lr
-RETURN p, lr.reporter, lr.rep
 LIMIT 1000;
 ```
 
 **Marcar suspeitos (catálogo: `RULE_HEUR_REPORTS`)**
 
 ```cypher
-WITH 5 AS MIN_REPORTS, 2 AS MIN_HIGH, 'RULE_HEUR_REPORTS' AS RULE
+WITH 'P7D' AS WIN, 5 AS MIN_REPORTS, 'RULE_HEUR_REPORTS' AS RULE
+WITH datetime() - duration(WIN) AS since, MIN_REPORTS, RULE
 MATCH (:Player)-[rep:REPORTED]->(p:Player)
-WITH p, count(rep) AS reports,
-     sum(CASE WHEN rep.severity='high' THEN 1 ELSE 0 END) AS highReports, RULE
-WHERE reports >= MIN_REPORTS OR highReports >= MIN_HIGH
+WHERE rep.timestamp >= since
+WITH p, RULE, MIN_REPORTS, count(rep) AS reports
+WHERE reports >= MIN_REPORTS
 MATCH (r:Rule {id: RULE})
-WITH p, r, RULE, coalesce(p.suspectRules, []) AS rules
+WITH p, r, RULE, reports, coalesce(p.suspectRules, []) AS rules
 SET p:Suspect,
-    p.suspectRules   = CASE WHEN RULE IN rules THEN rules ELSE rules + RULE END,
-    p.suspectSignals = coalesce(p.suspectSignals,0) + CASE WHEN RULE IN rules THEN 0 ELSE 1 END,
+    p.reportsLast7d    = reports,
+    p.suspectRules     = CASE WHEN RULE IN rules THEN rules ELSE rules + RULE END,
+    p.suspectSignals   = coalesce(p.suspectSignals,0) + CASE WHEN RULE IN rules THEN 0 ELSE 1 END,
     p.suspectUpdatedAt = datetime()
 MERGE (p)-[rel:FLAGGED_BY_RULE]->(r)
 ON CREATE SET rel.firstSeenAt = datetime()
-SET rel.lastSeenAt = datetime();
+SET rel.lastSeenAt = datetime()
+RETURN count(p) AS marked;
 ```
 
 ---

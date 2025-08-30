@@ -824,21 +824,188 @@ async function persistPlayerAggregates() {
 async function createRulesCatalog() {
     const session = driver.session();
     try {
+        // constraint (id único)
         await session.run(`
-      UNWIND [
-        {id:'RULE_HEUR_KD_GE_6',              title:'KD Global ≥ 6',                    type:'heuristic'},
-        {id:'RULE_HEUR_HSR_GE_0_6',           title:'Headshot Rate ≥ 0.6',              type:'heuristic'},
-        {id:'RULE_HEUR_ACC_AVG_GE_0_8',       title:'Accuracy Média ≥ 0.8',             type:'heuristic'},
-        {id:'RULE_HEUR_SPM_AVG_GE_350',       title:'SPM Médio ≥ 350',                  type:'heuristic'},
-        {id:'RULE_HEUR_KD_SPIKE_48H_GE_2X',   title:'KD 48h ≥ 2× baseline',             type:'heuristic'},
-        {id:'RULE_HEUR_REPORTS',              title:'Altamente reportado',              type:'heuristic'},
-        {id:'RULE_HEUR_NEW_ACCOUNT_STRONG',   title:'Conta nova com performance alta',  type:'heuristic'},
-        {id:'RULE_GDS_PAGERANK_P98',          title:'PageRank ≥ p98 (Player↔Match)',    type:'gds'}
-      ] AS row
-      MERGE (r:Rule {id: row.id})
-      ON CREATE SET r.createdAt = datetime()
-      SET r.title = row.title, r.type = row.type, r.lastUsedAt = datetime()
-    `);
+        CREATE CONSTRAINT rule_id_unique IF NOT EXISTS
+        FOR (r:Rule) REQUIRE r.id IS UNIQUE
+      `);
+
+        // catálogo
+        await session.run(
+            `
+        UNWIND $rows AS row
+        MERGE (r:Rule {id: row.id})
+        ON CREATE SET r.createdAt = datetime()
+        SET r.title       = row.title,
+            r.type        = row.type,           // 'heuristic' | 'gds'
+            r.description = row.description,
+            r.metric      = row.metric,         // nome da propriedade/artefato escrito (quando houver)
+            r.window      = row.window,         // ex.: '7d','48h','all'
+            r.version     = row.version,        // ex.: 'v1'
+            r.params      = row.params,         // mapa com limiares padrão
+            r.tags        = row.tags,           // lista opcional
+            r.active      = coalesce(row.active, true),
+            r.lastUsedAt  = datetime()
+      `,
+            {
+                rows: [
+                    // ---- Heuristics ----------------------------------------------------
+                    {
+                        id: 'RULE_HEUR_KD_GE_6',
+                        title: 'KD Global ≥ 6 (min 8 partidas)',
+                        type: 'heuristic',
+                        description:
+                            'Outlier de KD global persistido em Player.kdAgg',
+                        metric: 'kdAgg',
+                        window: 'all',
+                        version: 'v1',
+                        params: { minKD: 6.0, minMatches: 8 },
+                        tags: ['player-agg', 'performance']
+                    },
+                    {
+                        id: 'RULE_HEUR_HSR_GE_0_6',
+                        title: 'Headshot Rate ≥ 0.6 (min 60 kills)',
+                        type: 'heuristic',
+                        description: 'Proporção headshots/kills anormal',
+                        metric: 'hsRateAgg',
+                        window: 'all',
+                        version: 'v1',
+                        params: { minHSRate: 0.6, minKills: 60 },
+                        tags: ['player-agg', 'aim']
+                    },
+                    {
+                        id: 'RULE_HEUR_ACC_AVG_GE_0_8',
+                        title: 'Accuracy Média ≥ 0.8 (min 10 partidas)',
+                        type: 'heuristic',
+                        description: 'Acurácia média alta e consistente',
+                        metric: 'accAvg',
+                        window: 'all',
+                        version: 'v1',
+                        params: { minAcc: 0.8, minMatches: 10 },
+                        tags: ['player-agg', 'aim']
+                    },
+                    {
+                        id: 'RULE_HEUR_SPM_AVG_GE_350',
+                        title: 'SPM Médio ≥ 350 (min 10 partidas)',
+                        type: 'heuristic',
+                        description: 'Ritmo de pontuação anormal',
+                        metric: 'spmAvg',
+                        window: 'all',
+                        version: 'v1',
+                        params: { minSPM: 350.0, minMatches: 10 },
+                        tags: ['player-agg', 'scoring']
+                    },
+                    {
+                        id: 'RULE_HEUR_KD_SPIKE_48H_GE_2X',
+                        title: 'Spike KD 48h ≥ 2× baseline',
+                        type: 'heuristic',
+                        description:
+                            'KD das últimas 48h pelo menos 2× o KD global',
+                        metric: 'kd48h/kdSpike48h',
+                        window: '48h',
+                        version: 'v1',
+                        params: {
+                            minRatio: 2.0,
+                            minMatchesAll: 10,
+                            minMatchesNew: 3
+                        },
+                        tags: ['temporal', 'spike', 'performance']
+                    },
+                    {
+                        id: 'RULE_HEUR_REPORTS_WINDOW_GE_5',
+                        title: '≥ 5 reports em 7 dias',
+                        type: 'heuristic',
+                        description:
+                            'Sinal social de múltiplas denúncias recentes',
+                        metric: 'reports(7d)',
+                        window: '7d',
+                        version: 'v1',
+                        params: { minReports: 5 },
+                        tags: ['social', 'reports']
+                    },
+                    {
+                        id: 'RULE_HEUR_NEW_ACCOUNT_STRONG',
+                        title: 'Conta nova com performance alta',
+                        type: 'heuristic',
+                        description:
+                            'Conta recente ou poucas horas com KD elevado',
+                        metric: 'kdAgg',
+                        window: '7d',
+                        version: 'v1',
+                        params: {
+                            hoursMax: 5.0,
+                            minKD: 3.0,
+                            minMatches: 5,
+                            newerThanDays: 7
+                        },
+                        tags: ['smurf', 'onboarding']
+                    },
+
+                    // ---- GDS -----------------------------------------------------------
+                    {
+                        id: 'RULE_GDS_PAGERANK_P98',
+                        title: 'PageRank ≥ p98 (REPORTED, 7d)',
+                        type: 'gds',
+                        description:
+                            'Top 2% por PageRank na rede de REPORTED (peso=severidade) em janela de 7 dias',
+                        metric: 'prReports_v1',
+                        window: '7d',
+                        version: 'v1',
+                        params: { percentile: 0.98 },
+                        tags: ['gds', 'centrality', 'reports']
+                    },
+                    {
+                        id: 'RULE_GDS_PAGERANK_P99',
+                        title: 'PageRank ≥ p99 (REPORTED, 7d)',
+                        type: 'gds',
+                        description:
+                            'Top 1% por PageRank na rede de REPORTED (peso=severidade) em 7 dias',
+                        metric: 'prReports_v1',
+                        window: '7d',
+                        version: 'v1',
+                        params: { percentile: 0.99 },
+                        tags: ['gds', 'centrality', 'reports']
+                    },
+                    {
+                        id: 'RULE_GDS_COMMUNITY_HOT',
+                        title: 'Comunidade co-squad quente (Louvain)',
+                        type: 'gds',
+                        description:
+                            'Comunidades com concentração de suspeitos em co-squad',
+                        metric: 'comCoSquad_v1',
+                        window: 'all',
+                        version: 'v1',
+                        params: { minSuspectsInCommunity: 5 },
+                        tags: ['gds', 'community', 'co-squad']
+                    },
+                    {
+                        id: 'RULE_GDS_SIM_TO_SUSPECT',
+                        title: 'Similar a suspeitos (FastRP+kNN)',
+                        type: 'gds',
+                        description:
+                            'Jogadores com alta similaridade para suspeitos (co-squad)',
+                        metric: 'SIMILAR_TO.sim',
+                        window: 'all',
+                        version: 'v1',
+                        params: { similarityCutoff: 0.9, topK: 10 },
+                        tags: ['gds', 'knn', 'similarity']
+                    },
+                    {
+                        id: 'RULE_GDS_LOC_HOP_24H_GE_3',
+                        title: 'Location hopping 24h ≥ 3',
+                        type: 'gds',
+                        description:
+                            'Grau alto em Player–Location nas últimas 24h (trocas de país/cidade)',
+                        metric: 'degLoc24h_v1',
+                        window: '24h',
+                        version: 'v1',
+                        params: { minDegree: 3 },
+                        tags: ['gds', 'mobility', 'vpn']
+                    }
+                ]
+            }
+        );
+
         console.log('✅ Catálogo de Regras criado/atualizado');
     } finally {
         await session.close();
