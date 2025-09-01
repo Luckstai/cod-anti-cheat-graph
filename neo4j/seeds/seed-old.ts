@@ -1,19 +1,19 @@
-// seedNeo4j.ts (versão com KD por partida e agregados globais persistidos)
-// Execução sugerida: ts-node src/seedNeo4j.ts
+// seedNeo4j.ts — com KD por partida, agregados globais e catálogo de Regras
+// Execução sugerida: pnpm run seed:neo4j  (ou)  ts-node neo4j/seeds/seed.ts
 
 import { driver } from './neo4jClient';
 import { faker } from '@faker-js/faker';
 
 // -----------------------------------------------------------------------------
-// Configurações do seed
+// Configurações
 // -----------------------------------------------------------------------------
 const CONFIG = {
     totalPlayers: 500,
     totalMatches: 120,
     timeSpanDays: 30,
     matches: {
-        matchesPerDay: { min: 2, max: 6 }, // partidas por dia (faixa)
-        durationMinutes: { min: 15, max: 40 } // duração alvo por partida
+        matchesPerDay: { min: 2, max: 6 },
+        durationMinutes: { min: 15, max: 40 }
     }
 };
 
@@ -29,8 +29,8 @@ export type Behavior =
 
 export interface PlayerSeed {
     id: string;
-    username: string; // visível para queries
-    name: string; // alias para facilitar (Browser/Bloom)
+    username: string;
+    name: string;
     level: number;
     prestige: number;
     xp: number;
@@ -40,7 +40,7 @@ export interface PlayerSeed {
     region: 'Americas' | 'Europe' | 'Asia';
     behaviorPattern: Behavior;
     timePlayed: number; // horas totais
-    createdAt: string; // ISO datetime
+    createdAt: string; // ISO
 }
 
 export interface MatchSeed {
@@ -65,22 +65,25 @@ export type MatchSchedule = {
 async function ensureConstraints() {
     const session = driver.session();
     try {
-        await session.run(`
-      CREATE CONSTRAINT IF NOT EXISTS
-      FOR (p:Player) REQUIRE p.id IS UNIQUE
-    `);
-        await session.run(`
-      CREATE CONSTRAINT IF NOT EXISTS
-      FOR (m:Match) REQUIRE m.id IS UNIQUE
-    `);
-        await session.run(`
-      CREATE INDEX IF NOT EXISTS
-      FOR (p:Player) ON (p.username)
-    `);
-        await session.run(`
-      CREATE INDEX IF NOT EXISTS
-      FOR ()-[r:PLAYED_IN]-() ON (r.startTime)
-    `);
+        await session.run(
+            `CREATE CONSTRAINT IF NOT EXISTS FOR (p:Player) REQUIRE p.id IS UNIQUE`
+        );
+        await session.run(
+            `CREATE CONSTRAINT IF NOT EXISTS FOR (m:Match)  REQUIRE m.id IS UNIQUE`
+        );
+        await session.run(
+            `CREATE CONSTRAINT IF NOT EXISTS FOR (r:Rule)   REQUIRE r.id IS UNIQUE`
+        );
+        await session.run(
+            `CREATE INDEX IF NOT EXISTS FOR (p:Player) ON (p.username)`
+        );
+        await session.run(
+            `CREATE INDEX IF NOT EXISTS FOR ()-[r:PLAYED_IN]-() ON (r.startTime)`
+        );
+        // 🔹 índice para acelerar co-squad por teamId
+        await session.run(
+            `CREATE INDEX IF NOT EXISTS FOR ()-[r:PLAYED_IN]-() ON (r.teamId)`
+        );
     } finally {
         await session.close();
     }
@@ -133,7 +136,6 @@ function distributeMatchesOverTime(): MatchSchedule[] {
     const schedules: MatchSchedule[] = [];
     const totalDays = CONFIG.timeSpanDays;
 
-    // distribui por dia
     for (let day = 0; day < totalDays; day++) {
         const matchesToday = faker.number.int(CONFIG.matches.matchesPerDay);
         for (let i = 0; i < matchesToday; i++) {
@@ -148,7 +150,6 @@ function distributeMatchesOverTime(): MatchSchedule[] {
         }
     }
 
-    // completa se necessário
     while (schedules.length < CONFIG.totalMatches) {
         const startTime = generateRealisticMatchTime(
             faker.number.int({ min: 0, max: totalDays })
@@ -204,7 +205,7 @@ export async function createPlayers(
         } while (usernames.has(username));
         usernames.add(username);
 
-        const row: PlayerSeed = {
+        rows.push({
             id: faker.string.uuid(),
             username,
             name: username,
@@ -227,8 +228,7 @@ export async function createPlayers(
             createdAt: faker.date
                 .recent({ days: CONFIG.timeSpanDays + 90 })
                 .toISOString()
-        };
-        rows.push(row);
+        });
     }
 
     const cypher = `
@@ -247,8 +247,7 @@ export async function createPlayers(
       behaviorPattern: row.behaviorPattern,
       timePlayed: row.timePlayed,
       createdAt: datetime(row.createdAt)
-    })
-  `;
+    })`;
 
     try {
         await session.run(cypher, { rows });
@@ -260,26 +259,19 @@ export async function createPlayers(
 }
 
 // -----------------------------------------------------------------------------
-// 4) Matches (a partir do schedule)
+// 4) Matches
 // -----------------------------------------------------------------------------
 async function createMatchesFromSchedule(
     schedules: MatchSchedule[]
 ): Promise<MatchSeed[]> {
     const session = driver.session();
 
-    const maps = [
-        'Verdansk',
-        'Caldera',
-        'Al Mazrah',
-        'Rebirth Island',
-        'Fortune’s Keep',
-        'Vondel'
-    ];
+    // (usei poucos mapas pra facilitar demos, ajuste se quiser)
+    const maps = ['Verdansk', 'Rebirth Island'];
     const matchTypes: MatchSeed['matchType'][] = [
         'Battle Royale',
         'Resurgence',
-        'Plunder',
-        'Clash'
+        'Plunder'
     ];
     const teamModes: MatchSeed['teamMode'][] = [
         'solos',
@@ -308,8 +300,7 @@ async function createMatchesFromSchedule(
       matchType: row.matchType,
       teamMode: row.teamMode,
       map: row.map
-    })
-  `;
+    })`;
 
     try {
         await session.run(cypher, {
@@ -454,46 +445,82 @@ function generatePlayerStats(behaviorPattern: Behavior) {
 }
 
 // -----------------------------------------------------------------------------
-// 6) PLAYED_IN com timestamps (usa horário da própria Match) — agora com KD
+// 6) Helpers para times por match (teamId consistente)
+// -----------------------------------------------------------------------------
+const TEAM_SIZE: Record<MatchSeed['teamMode'], number> = {
+    solos: 1,
+    duos: 2,
+    trios: 3,
+    quads: 4
+};
+
+function shuffleInPlace<T>(arr: T[]): T[] {
+    for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+}
+
+function chunk<T>(arr: T[], n: number): T[][] {
+    const out: T[][] = [];
+    for (let i = 0; i < arr.length; i += n) out.push(arr.slice(i, i + n));
+    return out;
+}
+
+// -----------------------------------------------------------------------------
+// 7) PLAYED_IN — agora com teamId consistente por partida
 // -----------------------------------------------------------------------------
 async function createPlayedIn(players: PlayerSeed[], matches: MatchSeed[]) {
     const session = driver.session();
     const tx = session.beginTransaction();
-
     try {
-        console.log('🕒 Criando relacionamentos PLAYED_IN...');
+        console.log(
+            '🕒 Criando relacionamentos PLAYED_IN (com times consistentes)...'
+        );
 
         for (const m of matches) {
-            // escolhe de 50 a 150 participantes por partida
             const playerCount = faker.number.int({ min: 50, max: 150 });
             const participants = faker.helpers.arrayElements(
                 players,
                 playerCount
             );
 
-            // monta um batch (melhor performance do que N tx.run seguidos)
-            const batch = participants.map(p => {
-                const s = generatePlayerStats(p.behaviorPattern);
-                const startISO = m.startTime.toISOString();
-                const endISO = m.endTime.toISOString();
-                return {
-                    pid: p.id,
-                    mid: m.id,
-                    kills: s.kills,
-                    deaths: s.deaths,
-                    headshots: s.headshots,
-                    accuracy: s.accuracy,
-                    spm: s.scorePerMinute,
-                    sus: s.suspiciousLevel,
-                    start: startISO,
-                    end: endISO,
-                    dur: m.durationMinutes,
-                    pos: faker.number.int({ min: 1, max: 150 }),
-                    team: faker.string.uuid(),
-                    loadout: faker.number.int({ min: 1, max: 15 }).toString(),
-                    oper: faker.number.int({ min: 1, max: 15 }).toString()
-                };
-            });
+            // squads por modo
+            const squadSize = TEAM_SIZE[m.teamMode] ?? 1;
+            shuffleInPlace(participants);
+            const squads = chunk(participants, squadSize);
+
+            // batch mantendo o mesmo teamId por squad
+            const batch: any[] = [];
+            let teamIndex = 0;
+            for (const squad of squads) {
+                const teamId = `${m.id}:${teamIndex++}`;
+                for (const p of squad) {
+                    const s = generatePlayerStats(p.behaviorPattern);
+                    batch.push({
+                        pid: p.id,
+                        mid: m.id,
+                        kills: s.kills,
+                        deaths: s.deaths,
+                        headshots: s.headshots,
+                        accuracy: s.accuracy,
+                        spm: s.scorePerMinute,
+                        sus: s.suspiciousLevel,
+                        start: m.startTime.toISOString(),
+                        end: m.endTime.toISOString(),
+                        dur: m.durationMinutes,
+                        pos: faker.number.int({ min: 1, max: 150 }),
+                        team: teamId, // 🔸 consistente!
+                        teamIndex: teamIndex - 1, // opcional
+                        squadSize: squad.length, // opcional
+                        loadout: faker.number
+                            .int({ min: 1, max: 15 })
+                            .toString(),
+                        oper: faker.number.int({ min: 1, max: 15 }).toString()
+                    });
+                }
+            }
 
             await tx.run(
                 `
@@ -512,6 +539,8 @@ async function createPlayedIn(players: PlayerSeed[], matches: MatchSeed[]) {
           durationMinutes: row.dur,
           position: row.pos,
           teamId: row.team,
+          teamIndex: row.teamIndex,
+          squadSize: row.squadSize,
           loadoutUsed: row.loadout,
           operatorUsed: row.oper,
           kd: CASE WHEN row.deaths = 0 THEN toFloat(row.kills)
@@ -523,7 +552,7 @@ async function createPlayedIn(players: PlayerSeed[], matches: MatchSeed[]) {
         }
 
         await tx.commit();
-        console.log('✅ PLAYED_IN prontos.');
+        console.log('✅ PLAYED_IN prontos (com times por partida).');
     } catch (e) {
         await tx.rollback();
         throw e;
@@ -533,37 +562,30 @@ async function createPlayedIn(players: PlayerSeed[], matches: MatchSeed[]) {
 }
 
 // -----------------------------------------------------------------------------
-// 7) Reports / Bans
+// 8) Reports / Bans
 // -----------------------------------------------------------------------------
 async function createReports(
     players: PlayerSeed[],
     matches: MatchSeed[],
     total = 2000
-): Promise<number> {
+) {
     const session = driver.session();
     const tx = session.beginTransaction();
     try {
-        let created = 0;
         for (let i = 0; i < total; i++) {
             const reporter = faker.helpers.arrayElement(players);
             const reported = faker.helpers.arrayElement(
                 players.filter(x => x.id !== reporter.id)
             );
             const match = faker.helpers.arrayElement(matches);
-
             await tx.run(
                 `
         MATCH (a:Player {id:$rep})
         MATCH (b:Player {id:$sus})
         MATCH (m:Match  {id:$mid})
         CREATE (a)-[:REPORTED {
-          reason:$reason,
-          timestamp: datetime($ts),
-          matchTime:$matchTime,
-          evidence:$evidence,
-          severity:$severity,
-          reviewed:$reviewed,
-          actionTaken:$action
+          reason:$reason, timestamp: datetime($ts), matchTime:$matchTime,
+          evidence:$evidence, severity:$severity, reviewed:$reviewed, actionTaken:$action
         }]->(b)
         CREATE (a)-[:REPORTED_IN_MATCH]->(m)
         `,
@@ -602,10 +624,9 @@ async function createReports(
                     ])
                 }
             );
-            created++;
         }
         await tx.commit();
-        return created;
+        return total;
     } catch (e) {
         await tx.rollback();
         throw e;
@@ -614,22 +635,16 @@ async function createReports(
     }
 }
 
-async function createBans(players: PlayerSeed[], total = 100): Promise<number> {
+async function createBans(players: PlayerSeed[], total = 100) {
     const session = driver.session();
     const tx = session.beginTransaction();
     try {
-        let created = 0;
         for (let i = 0; i < total; i++) {
             const p = faker.helpers.arrayElement(players);
             await tx.run(
                 `
         MATCH (pl:Player {id:$pid})
-        MERGE (pl)-[:BANNED {
-          type:$type,
-          reason:$reason,
-          timestamp: datetime($ts),
-          durationDays:$days
-        }]->(:Ban {id:$bid})
+        MERGE (pl)-[:BANNED { type:$type, reason:$reason, timestamp: datetime($ts), durationDays:$days }]->(:Ban {id:$bid})
         `,
                 {
                     pid: p.id,
@@ -646,10 +661,9 @@ async function createBans(players: PlayerSeed[], total = 100): Promise<number> {
                     days: faker.number.int({ min: 1, max: 90 })
                 }
             );
-            created++;
         }
         await tx.commit();
-        return created;
+        return total;
     } catch (e) {
         await tx.rollback();
         throw e;
@@ -659,16 +673,12 @@ async function createBans(players: PlayerSeed[], total = 100): Promise<number> {
 }
 
 // -----------------------------------------------------------------------------
-// 8) Sessions / Purchases / Inventory (sintéticos)
+// 9) Sessions / Purchases / Inventory / Events
 // -----------------------------------------------------------------------------
-async function createSessions(
-    players: PlayerSeed[],
-    total = 20000
-): Promise<number> {
+async function createSessions(players: PlayerSeed[], total = 24000) {
     const session = driver.session();
     const tx = session.beginTransaction();
     try {
-        let created = 0;
         for (let i = 0; i < total; i++) {
             const p = faker.helpers.arrayElement(players);
             const login = faker.date.recent({ days: CONFIG.timeSpanDays });
@@ -676,20 +686,13 @@ async function createSessions(
                 login.getTime() +
                     faker.number.int({ min: 30, max: 180 }) * 60_000
             );
-
             await tx.run(
                 `
         MATCH (pl:Player {id:$pid})
-        MERGE (l:Location {id:$locId})
-          ON CREATE SET l.city = $city, l.country = $country, l.region = $region
+        MERGE (l:Location {id:$locId}) ON CREATE SET l.city=$city, l.country=$country, l.region=$region
         CREATE (pl)-[:IN_SESSION {
-          loginTime: datetime($login),
-          logoutTime: datetime($logout),
-          durationMinutes: $dur,
-          ipAddress: $ip,
-          userAgent: $ua,
-          headsetConnected: $headset,
-          inputDeviceConfig: $inputCfg
+          loginTime:datetime($login), logoutTime:datetime($logout), durationMinutes:$dur,
+          ipAddress:$ip, userAgent:$ua, headsetConnected:$headset, inputDeviceConfig:$inputCfg
         }]->(l)
         `,
                 {
@@ -713,10 +716,9 @@ async function createSessions(
                     })
                 }
             );
-            created++;
         }
         await tx.commit();
-        return created;
+        return total;
     } catch (e) {
         await tx.rollback();
         throw e;
@@ -725,14 +727,10 @@ async function createSessions(
     }
 }
 
-async function createPurchases(
-    players: PlayerSeed[],
-    total = 10000
-): Promise<number> {
+async function createPurchases(players: PlayerSeed[], total = 10000) {
     const session = driver.session();
     const tx = session.beginTransaction();
     try {
-        let created = 0;
         for (let i = 0; i < total; i++) {
             const p = faker.helpers.arrayElement(players);
             await tx.run(
@@ -755,10 +753,9 @@ async function createPurchases(
                     storeId: faker.number.int({ min: 1, max: 50 }).toString()
                 }
             );
-            created++;
         }
         await tx.commit();
-        return created;
+        return total;
     } catch (e) {
         await tx.rollback();
         throw e;
@@ -767,14 +764,10 @@ async function createPurchases(
     }
 }
 
-async function createInventory(
-    players: PlayerSeed[],
-    total = 20000
-): Promise<number> {
+async function createInventory(players: PlayerSeed[], total = 24000) {
     const session = driver.session();
     const tx = session.beginTransaction();
     try {
-        let created = 0;
         for (let i = 0; i < total; i++) {
             const p = faker.helpers.arrayElement(players);
             await tx.run(
@@ -795,10 +788,9 @@ async function createInventory(
                     ])
                 }
             );
-            created++;
         }
         await tx.commit();
-        return created;
+        return total;
     } catch (e) {
         await tx.rollback();
         throw e;
@@ -807,14 +799,11 @@ async function createInventory(
     }
 }
 
-// -----------------------------------------------------------------------------
-// 9) MatchEvents (úteis pra exemplos de teleporte/speedhack etc.)
-// -----------------------------------------------------------------------------
 async function createMatchEvents(
     matches: MatchSeed[],
     players: PlayerSeed[],
-    perMatch = 80
-): Promise<number> {
+    perMatch = 100
+) {
     const session = driver.session();
     const tx = session.beginTransaction();
     try {
@@ -866,7 +855,7 @@ async function createMatchEvents(
 }
 
 // -----------------------------------------------------------------------------
-// 10) Agregados globais no nó Player (coerentes com as partidas)
+// 10) Agregados globais (Player)
 // -----------------------------------------------------------------------------
 async function persistPlayerAggregates() {
     const session = driver.session();
@@ -880,14 +869,14 @@ async function persistPlayerAggregates() {
            sum(r.headshots)      AS HS,
            avg(r.accuracy)       AS ACC,
            avg(r.scorePerMinute) AS SPM
-      SET p.matchesAgg = matches,
-          p.killsAgg   = K,
-          p.deathsAgg  = D,
-          p.kdAgg      = CASE WHEN D = 0 THEN toFloat(K) ELSE toFloat(K)/toFloat(D) END,
+      SET p.matchesAgg   = matches,
+          p.killsAgg     = K,
+          p.deathsAgg    = D,
+          p.kdAgg        = CASE WHEN D = 0 THEN toFloat(K) ELSE toFloat(K)/toFloat(D) END,
           p.headshotsAgg = HS,
-          p.hsRateAgg  = CASE WHEN K = 0 THEN 0.0 ELSE toFloat(HS)/toFloat(K) END,
-          p.accAvg     = ACC,
-          p.spmAvg     = SPM
+          p.hsRateAgg    = CASE WHEN K = 0 THEN 0.0 ELSE toFloat(HS)/toFloat(K) END,
+          p.accAvg       = ACC,
+          p.spmAvg       = SPM
       RETURN count(p) AS playersUpdated
     `);
         console.log('✅ Aggregates persistidos nos Players');
@@ -897,11 +886,201 @@ async function persistPlayerAggregates() {
 }
 
 // -----------------------------------------------------------------------------
-// 11) Seed principal
+// 11) Catálogo de Regras (:Rule) — apenas tipos 'heuristic' e 'gds'
+// -----------------------------------------------------------------------------
+async function createRulesCatalog() {
+    const session = driver.session();
+    try {
+        await session.run(`
+      CREATE CONSTRAINT rule_id_unique IF NOT EXISTS
+      FOR (r:Rule) REQUIRE r.id IS UNIQUE
+    `);
+
+        const rows = [
+            // Heuristics
+            {
+                id: 'RULE_HEUR_KD_GE_6',
+                title: 'KD Global ≥ 6 (min 8 partidas)',
+                type: 'heuristic',
+                description: 'Outlier de KD global persistido em Player.kdAgg',
+                metric: 'kdAgg',
+                window: 'all',
+                version: 'v1',
+                params: { minKD: 6.0, minMatches: 8 },
+                tags: ['player-agg', 'performance']
+            },
+            {
+                id: 'RULE_HEUR_HSR_GE_0_6',
+                title: 'Headshot Rate ≥ 0.6 (min 60 kills)',
+                type: 'heuristic',
+                description: 'Proporção headshots/kills anormal',
+                metric: 'hsRateAgg',
+                window: 'all',
+                version: 'v1',
+                params: { minHSRate: 0.6, minKills: 60 },
+                tags: ['player-agg', 'aim']
+            },
+            {
+                id: 'RULE_HEUR_ACC_AVG_GE_0_8',
+                title: 'Accuracy Média ≥ 0.8 (min 10 partidas)',
+                type: 'heuristic',
+                description: 'Acurácia média alta e consistente',
+                metric: 'accAvg',
+                window: 'all',
+                version: 'v1',
+                params: { minAcc: 0.8, minMatches: 10 },
+                tags: ['player-agg', 'aim']
+            },
+            {
+                id: 'RULE_HEUR_SPM_AVG_GE_350',
+                title: 'SPM Médio ≥ 350 (min 10 partidas)',
+                type: 'heuristic',
+                description: 'Ritmo de pontuação anormal',
+                metric: 'spmAvg',
+                window: 'all',
+                version: 'v1',
+                params: { minSPM: 350.0, minMatches: 10 },
+                tags: ['player-agg', 'scoring']
+            },
+            {
+                id: 'RULE_HEUR_KD_SPIKE_48H_GE_2X',
+                title: 'Spike KD 48h ≥ 2× baseline',
+                type: 'heuristic',
+                description: 'KD das últimas 48h pelo menos 2× o KD global',
+                metric: 'kd48h/kdSpike48h',
+                window: '48h',
+                version: 'v1',
+                params: { minRatio: 2.0, minMatchesAll: 10, minMatchesNew: 3 },
+                tags: ['temporal', 'spike', 'performance']
+            },
+            {
+                id: 'RULE_HEUR_REPORTS_WINDOW_GE_5',
+                title: '≥ 5 reports em 7 dias',
+                type: 'heuristic',
+                description: 'Sinal social de múltiplas denúncias recentes',
+                metric: 'reports(7d)',
+                window: '7d',
+                version: 'v1',
+                params: { minReports: 5 },
+                tags: ['social', 'reports']
+            },
+            {
+                id: 'RULE_HEUR_NEW_ACCOUNT_STRONG',
+                title: 'Conta nova com performance alta',
+                type: 'heuristic',
+                description: 'Conta recente ou poucas horas com KD elevado',
+                metric: 'kdAgg',
+                window: '7d',
+                version: 'v1',
+                params: {
+                    hoursMax: 5.0,
+                    minKD: 3.0,
+                    minMatches: 5,
+                    newerThanDays: 7
+                },
+                tags: ['smurf', 'onboarding']
+            },
+
+            // GDS
+            {
+                id: 'RULE_GDS_PAGERANK_P98',
+                title: 'PageRank ≥ p98 (REPORTED, 7d)',
+                type: 'gds',
+                description:
+                    'Top 2% por PageRank na rede de REPORTED (peso=severidade) em janela de 7 dias',
+                metric: 'prReports_v1',
+                window: '7d',
+                version: 'v1',
+                params: { percentile: 0.98 },
+                tags: ['gds', 'centrality', 'reports']
+            },
+            {
+                id: 'RULE_GDS_PAGERANK_P99',
+                title: 'PageRank ≥ p99 (REPORTED, 7d)',
+                type: 'gds',
+                description:
+                    'Top 1% por PageRank na rede de REPORTED (peso=severidade) em 7 dias',
+                metric: 'prReports_v1',
+                window: '7d',
+                version: 'v1',
+                params: { percentile: 0.99 },
+                tags: ['gds', 'centrality', 'reports']
+            },
+            {
+                id: 'RULE_GDS_COMMUNITY_HOT',
+                title: 'Comunidade co-squad quente (Louvain)',
+                type: 'gds',
+                description:
+                    'Comunidades com concentração de suspeitos em co-squad',
+                metric: 'comCoSquad_v1',
+                window: 'all',
+                version: 'v1',
+                params: { minSuspectsInCommunity: 5 },
+                tags: ['gds', 'community', 'co-squad']
+            },
+            {
+                id: 'RULE_GDS_SIM_TO_SUSPECT',
+                title: 'Similar a suspeitos (FastRP+kNN)',
+                type: 'gds',
+                description:
+                    'Jogadores com alta similaridade para suspeitos (co-squad)',
+                metric: 'SIMILAR_TO.sim',
+                window: 'all',
+                version: 'v1',
+                params: { similarityCutoff: 0.9, topK: 10 },
+                tags: ['gds', 'knn', 'similarity']
+            },
+            {
+                id: 'RULE_GDS_LOC_HOP_24H_GE_3',
+                title: 'Location hopping 24h ≥ 3',
+                type: 'gds',
+                description:
+                    'Grau alto em Player–Location nas últimas 24h (trocas de país/cidade)',
+                metric: 'degLoc24h_v1',
+                window: '24h',
+                version: 'v1',
+                params: { minDegree: 3 },
+                tags: ['gds', 'mobility', 'vpn']
+            }
+        ];
+
+        // armazena params como string JSON (propriedade de nó não aceita Map)
+        const rowsWithJson = rows.map(r => ({
+            ...r,
+            paramsJson: r.params ? JSON.stringify(r.params) : null
+        }));
+
+        await session.run(
+            `
+      UNWIND $rows AS row
+      MERGE (r:Rule {id: row.id})
+      ON CREATE SET r.createdAt = datetime()
+      SET r.title       = row.title,
+          r.type        = row.type,
+          r.description = row.description,
+          r.metric      = row.metric,
+          r.window      = row.window,
+          r.version     = row.version,
+          r.paramsJson  = row.paramsJson,
+          r.tags        = row.tags,
+          r.active      = coalesce(row.active, true),
+          r.lastUsedAt  = datetime()
+      `,
+            { rows: rowsWithJson }
+        );
+
+        console.log('✅ Catálogo de Regras criado/atualizado');
+    } finally {
+        await session.close();
+    }
+}
+
+// -----------------------------------------------------------------------------
+// 12) Seed principal
 // -----------------------------------------------------------------------------
 async function main() {
     try {
-        console.log('🚀 Iniciando seed completo do Neo4j...');
+        console.log('🚀 Iniciando seed completo do Neo4j (com regras)...');
         console.log(
             `📊 Config: players=${CONFIG.totalPlayers}, matches=${CONFIG.totalMatches}, days=${CONFIG.timeSpanDays}`
         );
@@ -921,17 +1100,17 @@ async function main() {
         const schedule = distributeMatchesOverTime();
         const matches = await createMatchesFromSchedule(schedule);
 
-        // Limpeza de sanidade (se houvesse PLAYED_IN sem startTime)
+        // Sanity: remover PLAYED_IN sem startTime (se houvesse)
         session = driver.session();
         await session.run(
             'MATCH ()-[r:PLAYED_IN]->() WHERE r.startTime IS NULL DELETE r'
         );
         await session.close();
 
-        // PLAYED_IN (com KD por partida)
+        // PLAYED_IN (com teamId consistente)
         await createPlayedIn(players, matches);
 
-        // Dados sintéticos adicionais
+        // Dados sintéticos extra
         const reportsCount = await createReports(players, matches, 2000);
         const bansCount = await createBans(players, 100);
         const sessionsCount = await createSessions(players, 24000);
@@ -939,8 +1118,11 @@ async function main() {
         const inventoryCount = await createInventory(players, 24000);
         const eventsCount = await createMatchEvents(matches, players, 100);
 
-        // Agregados globais no nó Player (coerentes com as partidas criadas)
+        // Agregados globais
         await persistPlayerAggregates();
+
+        // Catálogo de Regras
+        await createRulesCatalog();
 
         // Resumo
         console.log('🎉 Seed finalizado com sucesso!');
@@ -963,7 +1145,6 @@ async function main() {
 }
 
 if (require.main === module) {
-    // ts-node src/seedNeo4j.ts
     main().catch(console.error);
 }
 
