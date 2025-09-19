@@ -8,6 +8,9 @@ type RunResult = { title: string; rows?: any[]; summary?: any };
 const DEBUG = (process.env.LOG_LEVEL ?? '').toLowerCase() === 'debug';
 // ---- Flags de reset por ENV ----
 const CFG = {
+    // Flag de pausa
+    PAUSED: (process.env.GDS_PAUSED ?? 'true').toLowerCase() === 'true',
+
     RESET_PROJECTIONS_BEFORE:
         (process.env.GDS_RESET_PROJECTIONS_BEFORE ?? 'false').toLowerCase() ===
         'true',
@@ -670,6 +673,10 @@ export class GDSCron {
         timeZone: 'America/Sao_Paulo'
     })
     async handleCron() {
+        if (CFG.PAUSED) {
+            this.logger.debug('GDSCron pausado via GDS_PAUSED=true');
+            return;
+        }
         await this.execute();
     }
 

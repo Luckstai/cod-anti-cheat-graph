@@ -74,6 +74,9 @@ const DEFAULT_HARD_RULES = [
 ];
 
 const CFG = {
+    // Flag de pausa
+    PAUSED: envBool('RICOCHET_PAUSED', true),
+
     // Política (id e versão)
     policy: process.env.RICOCHET_POLICY ?? 'ricochet',
     policyVersion: process.env.RICOCHET_POLICY_VERSION ?? 'v1',
@@ -455,6 +458,10 @@ export class RicochetCron {
         timeZone: 'America/Sao_Paulo'
     })
     async handleCron() {
+        if (CFG.PAUSED) {
+            this.logger.debug('RicochetCron pausado via RICOCHET_PAUSED=true');
+            return;
+        }
         await this.execute();
 
         // Rodar apenas 1x se RICOCHET_RUN_ONCE=true

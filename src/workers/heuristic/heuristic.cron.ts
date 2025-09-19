@@ -15,6 +15,9 @@ const L = new Logger('HeuristicCron');
 
 // ---------- Config (pode sobrescrever por env) ----------
 const CFG = {
+    // Flag de pausa
+    PAUSED: (process.env.HEUR_PAUSED ?? 'true').toLowerCase() === 'true',
+
     RESET_BEFORE:
         (process.env.HEUR_RESET_BEFORE ?? 'false').toLowerCase() === 'true',
 
@@ -577,6 +580,10 @@ export class HeuristicCron {
 
     @Cron(CronExpression.EVERY_MINUTE)
     async handleCron() {
+        if (CFG.PAUSED) {
+            this.logger.debug('HeuristicCron pausado via HEUR_PAUSED=true');
+            return;
+        }
         await this.execute();
     }
 
