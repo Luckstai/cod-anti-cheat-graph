@@ -1,7 +1,7 @@
-import { RicochetWorkerService } from './ricochet.worker';
+import { RicochetCron } from './ricochet.cron';
 import { Module } from '@nestjs/common';
 
 @Module({
-    providers: [RicochetWorkerService]
+    providers: [RicochetCron]
 })
 export class RicochetModule {}

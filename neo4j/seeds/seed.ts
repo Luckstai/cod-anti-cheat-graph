@@ -1,9 +1,10 @@
-// seedNeo4j.ts — com KD por partida, agregados globais, catálogo de Regras
-// e dados "inteligentes" (sem alterar estruturas de nós/relacionamentos).
-// Execução: pnpm run seed:neo4j  (ou)  ts-node neo4j/seeds/seed.ts
+// neo4j/seeds/seed.ts
+// Seed completo do Neo4j com Operators reais (via ./operators), dimensões (Platform/Region/Map/GameMode/TeamMode),
+// relacionamentos PLAYED_IN com operador usado, sessões, compras, inventário, eventos, agregados e catálogo de regras.
 
 import { driver } from './neo4jClient';
 import { faker } from '@faker-js/faker';
+import { createOperators } from './operators';
 
 // --- Random seed para reprodutibilidade ---
 const FAKER_SEED = Number(process.env.FAKER_SEED ?? 1337);
@@ -54,9 +55,9 @@ export interface MatchSeed {
     startTime: Date;
     endTime: Date;
     durationMinutes: number;
-    matchType: 'Battle Royale' | 'Resurgence' | 'Plunder' | 'Clash';
+    matchType: 'Battle Royale' | 'Resurgence' | 'Plunder';
     teamMode: 'solos' | 'duos' | 'trios' | 'quads';
-    map: string;
+    map: 'Verdansk' | 'Rebirth Island';
 }
 
 export type MatchSchedule = {
@@ -71,24 +72,143 @@ export type MatchSchedule = {
 async function ensureConstraints() {
     const session = driver.session();
     try {
+        // Core
         await session.run(
-            `CREATE CONSTRAINT IF NOT EXISTS FOR (p:Player) REQUIRE p.id IS UNIQUE`
+            `CREATE CONSTRAINT IF NOT EXISTS FOR (p:Player)  REQUIRE p.id IS UNIQUE`
         );
         await session.run(
-            `CREATE CONSTRAINT IF NOT EXISTS FOR (m:Match)  REQUIRE m.id IS UNIQUE`
+            `CREATE CONSTRAINT IF NOT EXISTS FOR (m:Match)   REQUIRE m.id IS UNIQUE`
         );
         await session.run(
-            `CREATE CONSTRAINT IF NOT EXISTS FOR (r:Rule)   REQUIRE r.id IS UNIQUE`
+            `CREATE CONSTRAINT IF NOT EXISTS FOR (r:Rule)    REQUIRE r.id IS UNIQUE`
         );
         await session.run(
-            `CREATE INDEX IF NOT EXISTS FOR (p:Player) ON (p.username)`
+            `CREATE CONSTRAINT IF NOT EXISTS FOR (op:Operator) REQUIRE op.id IS UNIQUE`
+        );
+
+        await session.run(
+            `CREATE INDEX IF NOT EXISTS FOR (p:Player)  ON (p.username)`
         );
         await session.run(
-            `CREATE INDEX IF NOT EXISTS FOR ()-[r:PLAYED_IN]-() ON (r.startTime)`
+            `CREATE INDEX IF NOT EXISTS FOR (op:Operator) ON (op.name)`
         );
-        // 🔹 índice para acelerar co-squad por teamId
+
+        // Dimensões
         await session.run(
-            `CREATE INDEX IF NOT EXISTS FOR ()-[r:PLAYED_IN]-() ON (r.teamId)`
+            `CREATE CONSTRAINT IF NOT EXISTS FOR (plat:Platform) REQUIRE plat.name IS UNIQUE`
+        );
+        await session.run(
+            `CREATE CONSTRAINT IF NOT EXISTS FOR (reg:Region)    REQUIRE reg.name IS UNIQUE`
+        );
+        await session.run(
+            `CREATE CONSTRAINT IF NOT EXISTS FOR (mp:Map)        REQUIRE mp.name IS UNIQUE`
+        );
+        await session.run(
+            `CREATE CONSTRAINT IF NOT EXISTS FOR (gm:GameMode)   REQUIRE gm.name IS UNIQUE`
+        );
+        await session.run(
+            `CREATE CONSTRAINT IF NOT EXISTS FOR (tm:TeamMode)   REQUIRE tm.name IS UNIQUE`
+        );
+
+        // Propriedades em relacionamentos/tempos
+        await session.run(
+            `CREATE INDEX IF NOT EXISTS FOR ()-[r:PLAYED_IN]-()   ON (r.startTime)`
+        );
+        await session.run(
+            `CREATE INDEX IF NOT EXISTS FOR ()-[r:PLAYED_IN]-()   ON (r.teamId)`
+        );
+        await session.run(
+            `CREATE INDEX IF NOT EXISTS FOR ()-[r:IN_SESSION]-()  ON (r.loginTime)`
+        );
+    } finally {
+        await session.close();
+    }
+}
+
+// -----------------------------------------------------------------------------
+// 2) Dimensões (Platform/Region/Map/GameMode/TeamMode)
+// -----------------------------------------------------------------------------
+async function ensureDimensions() {
+    const session = driver.session();
+    try {
+        // Platforms
+        await session.run(
+            `
+      UNWIND $rows AS name
+      MERGE (plat:Platform {name: name})
+      `,
+            {
+                rows: [
+                    'Steam',
+                    'Battle.net',
+                    'Playstation',
+                    'Xbox',
+                    'Game Pass'
+                ]
+            }
+        );
+
+        // Regions
+        await session.run(
+            `
+      UNWIND $rows AS name
+      MERGE (reg:Region {name: name})
+      `,
+            { rows: ['Americas', 'Europe', 'Asia'] }
+        );
+
+        // Maps
+        await session.run(
+            `
+      UNWIND $rows AS row
+      MERGE (mp:Map {name: row.name})
+      ON CREATE SET mp.hasGulag = row.hasGulag, mp.sizeKm2 = row.sizeKm2
+      SET mp.name = row.name
+      `,
+            {
+                rows: [
+                    { name: 'Verdansk', hasGulag: true, sizeKm2: 9.5 },
+                    { name: 'Rebirth Island', hasGulag: false, sizeKm2: 2.1 }
+                ]
+            }
+        );
+
+        // GameModes
+        await session.run(
+            `
+      UNWIND $rows AS row
+      MERGE (gm:GameMode {name: row.name})
+      ON CREATE SET gm.description = row.description
+      SET gm.name = row.name
+      `,
+            {
+                rows: [
+                    {
+                        name: 'Battle Royale',
+                        description: 'Battle Royale tradicional'
+                    },
+                    { name: 'Resurgence', description: 'Reentrada rápida' },
+                    { name: 'Plunder', description: 'Modo focado em dinheiro' }
+                ]
+            }
+        );
+
+        // TeamModes
+        await session.run(
+            `
+      UNWIND $rows AS row
+      MERGE (tm:TeamMode {name: row.name})
+      ON CREATE SET tm.playersPerTeam = row.playersPerTeam
+      SET tm.name = row.name
+      `,
+            {
+                rows: [
+                    { name: 'solos', playersPerTeam: 1 },
+                    { name: 'duos', playersPerTeam: 2 },
+                    { name: 'trios', playersPerTeam: 3 },
+                    { name: 'quads', playersPerTeam: 4 }
+                ]
+            }
         );
     } finally {
         await session.close();
@@ -114,7 +234,6 @@ function weightedPick<T>(items: T[], weights: number[]): T {
     return items[items.length - 1];
 }
 function chance(p: number) {
-    // p ∈ [0,1]
     return faker.number.float({ min: 0, max: 1, fractionDigits: 6 }) < p;
 }
 function percent(n: number, p: number, min = 1) {
@@ -134,13 +253,12 @@ function chunk<T>(arr: T[], n: number): T[][] {
 }
 
 // -----------------------------------------------------------------------------
-// 2) Helpers de tempo / schedule
+// 3) Helpers de tempo / schedule
 // -----------------------------------------------------------------------------
 function generateRealisticMatchTime(dayOffset: number) {
     const base = new Date();
     base.setDate(base.getDate() - dayOffset);
 
-    // Horários "quentes"
     const hourRanges = [
         { start: 18, end: 22, weight: 0.45 },
         { start: 14, end: 18, weight: 0.28 },
@@ -216,16 +334,16 @@ function distributeMatchesOverTime(): MatchSchedule[] {
 }
 
 // -----------------------------------------------------------------------------
-// 3) Players (distribuições realistas por plataforma, região, device, behavior)
+// 4) Players (distribuições realistas por plataforma, região, device, behavior)
 // -----------------------------------------------------------------------------
-const PLATFORM_WEIGHTS: Array<PlayerSeed['platform']> = [
+const PLATFORM_CHOICES: Array<PlayerSeed['platform']> = [
     'Steam',
     'Battle.net',
     'Playstation',
     'Xbox',
     'Game Pass'
 ];
-const PLATFORM_W = [0.46, 0.14, 0.2, 0.18, 0.02]; // soma ~1
+const PLATFORM_W = [0.46, 0.14, 0.2, 0.18, 0.02];
 
 const REGION_CHOICES: Array<PlayerSeed['region']> = [
     'Americas',
@@ -244,7 +362,7 @@ const BEHAV_CHOICES: Behavior[] = [
 const BEHAV_W = [0.1, 0.25, 0.2, 0.15, 0.3];
 
 function pickPlatform(): PlayerSeed['platform'] {
-    return weightedPick(PLATFORM_WEIGHTS, PLATFORM_W);
+    return weightedPick(PLATFORM_CHOICES, PLATFORM_W);
 }
 function pickRegion(): PlayerSeed['region'] {
     return weightedPick(REGION_CHOICES, REGION_W);
@@ -255,11 +373,8 @@ function pickBehavior(): Behavior {
 function pickInputDevice(
     platform: PlayerSeed['platform']
 ): PlayerSeed['inputDevice'] {
-    // Consoles tendem a Controller; PC tende a K+M mas mistura existe
-    if (platform === 'Xbox' || platform === 'Playstation') {
+    if (platform === 'Xbox' || platform === 'Playstation')
         return chance(0.88) ? 'Controller' : 'Keyboard+Mouse';
-    }
-    // Steam/Battle.net/Game Pass (PC)
     return chance(0.72) ? 'Keyboard+Mouse' : 'Controller';
 }
 
@@ -313,7 +428,9 @@ export async function createPlayers(
 
     const cypher = `
     UNWIND $rows AS row
-    CREATE (:Player {
+    MATCH (plat:Platform {name: row.platform})
+    MATCH (reg:Region {name: row.region})
+    CREATE (p:Player {
       id: row.id,
       username: row.username,
       name: row.name,
@@ -328,6 +445,8 @@ export async function createPlayers(
       timePlayed: row.timePlayed,
       createdAt: datetime(row.createdAt)
     })
+    MERGE (p)-[:ON_PLATFORM]->(plat)
+    MERGE (p)-[:FROM_REGION]->(reg)
   `;
 
     try {
@@ -340,14 +459,14 @@ export async function createPlayers(
 }
 
 // -----------------------------------------------------------------------------
-// 4) Matches (distribuição de modos e mapas realista)
+// 5) Matches (com ligações a Map/GameMode/TeamMode)
 // -----------------------------------------------------------------------------
 async function createMatchesFromSchedule(
     schedules: MatchSchedule[]
 ): Promise<MatchSeed[]> {
     const session = driver.session();
 
-    const maps = ['Verdansk', 'Rebirth Island'];
+    const maps: MatchSeed['map'][] = ['Verdansk', 'Rebirth Island'];
     const matchTypes: MatchSeed['matchType'][] = [
         'Battle Royale',
         'Resurgence',
@@ -375,15 +494,18 @@ async function createMatchesFromSchedule(
 
     const cypher = `
     UNWIND $rows AS row
-    CREATE (:Match {
+    MATCH (mp:Map {name: row.map})
+    MATCH (gm:GameMode {name: row.matchType})
+    MATCH (tm:TeamMode {name: row.teamMode})
+    CREATE (m:Match {
       id: row.id,
       startTime: datetime(row.startTime),
       endTime: datetime(row.endTime),
-      durationMinutes: row.durationMinutes,
-      matchType: row.matchType,
-      teamMode: row.teamMode,
-      map: row.map
+      durationMinutes: row.durationMinutes
     })
+    MERGE (m)-[:ON_MAP]->(mp)
+    MERGE (m)-[:IN_GAMEMODE]->(gm)
+    MERGE (m)-[:WITH_TEAMMODE]->(tm)
   `;
 
     try {
@@ -402,7 +524,7 @@ async function createMatchesFromSchedule(
 }
 
 // -----------------------------------------------------------------------------
-// 5) Stats por comportamento (KD por partida, etc.)
+// 6) Stats por comportamento (KD por partida, etc.)
 // -----------------------------------------------------------------------------
 function generatePlayerStats(behaviorPattern: Behavior) {
     const base = {
@@ -529,7 +651,7 @@ function generatePlayerStats(behaviorPattern: Behavior) {
 }
 
 // -----------------------------------------------------------------------------
-// 6) Helpers para times por match (teamId consistente)
+// 7) Helpers para times por match (teamId consistente)
 // -----------------------------------------------------------------------------
 const TEAM_SIZE: Record<MatchSeed['teamMode'], number> = {
     solos: 1,
@@ -539,19 +661,19 @@ const TEAM_SIZE: Record<MatchSeed['teamMode'], number> = {
 };
 
 // -----------------------------------------------------------------------------
-// 7) Cohorts & cliques (apenas lógicas internas; nada novo no grafo)
+// 8) Cohorts & cliques (apenas lógicas internas; nada novo no grafo)
 // -----------------------------------------------------------------------------
 type Cohorts = {
-    magnets: Set<string>; // alvos preferenciais de reports
-    bridges: Set<string>; // conectores entre grupos/regions
-    vpnHoppers: Set<string>; // troca de Location em 24h
-    deviceSwappers: Set<string>; // troca de inputDeviceConfig em 7d
-    whistleblowers: Set<string>; // reportam muito
+    magnets: Set<string>;
+    bridges: Set<string>;
+    vpnHoppers: Set<string>;
+    deviceSwappers: Set<string>;
+    whistleblowers: Set<string>;
     duos: string[][];
     trios: string[][];
     quads: string[][];
-    homeLocByPlayer: Map<string, string>; // Location base por player
-    deviceProfiles: Map<string, any[]>; // perfis de device (para swappers)
+    homeLocByPlayer: Map<string, string>;
+    deviceProfiles: Map<string, any[]>;
 };
 
 let COHORTS: Cohorts;
@@ -568,7 +690,6 @@ function buildCohorts(players: PlayerSeed[]): Cohorts {
     const ps = [...players];
     shuffleInPlace(ps);
 
-    // Preferir highPerformers para magnets (centróides de reports)
     const high = ps.filter(p => p.behaviorPattern === 'highPerformers');
     const others = ps.filter(p => p.behaviorPattern !== 'highPerformers');
 
@@ -577,14 +698,12 @@ function buildCohorts(players: PlayerSeed[]): Cohorts {
     ]);
     while (magnets.size < magnetsN) magnets.add(sample(others).id);
 
-    // Bridges (misturar regiões diferentes)
     const bridges = new Set<string>();
     while (bridges.size < bridgesN) {
         const cand = sample(ps).id;
         if (!magnets.has(cand)) bridges.add(cand);
     }
 
-    // VPN hoppers e Device swappers
     const vpnHoppers = new Set<string>();
     const deviceSwappers = new Set<string>();
     while (vpnHoppers.size < vpnHoppersN) vpnHoppers.add(sample(ps).id);
@@ -593,14 +712,12 @@ function buildCohorts(players: PlayerSeed[]): Cohorts {
         if (!vpnHoppers.has(cand)) deviceSwappers.add(cand);
     }
 
-    // Whistleblowers (reporters prolíficos)
     const whistleblowers = new Set<string>();
     while (whistleblowers.size < whistleN) {
         const cand = sample(ps).id;
         if (!magnets.has(cand)) whistleblowers.add(cand);
     }
 
-    // Cliques (duos/trios/quads) por região para densidade/LCC alta
     const byRegion: Record<PlayerSeed['region'], PlayerSeed[]> = {
         Americas: [],
         Europe: [],
@@ -613,15 +730,14 @@ function buildCohorts(players: PlayerSeed[]): Cohorts {
         const out: string[][] = [];
         const shuffled = [...pool];
         shuffleInPlace(shuffled);
-        const chunks = chunk(shuffled, size);
-        for (const c of chunks) {
+        const chunksArr = chunk(shuffled, size);
+        for (const c of chunksArr) {
             if (c.length === size) out.push(c.map(x => x.id));
             if (out.length >= n) break;
         }
         return out;
     }
 
-    // Frações de cliques por região (criamos muitos grupos pequenos recorrentes)
     const duos: string[][] = [];
     const trios: string[][] = [];
     const quads: string[][] = [];
@@ -631,24 +747,19 @@ function buildCohorts(players: PlayerSeed[]): Cohorts {
         quads.push(...makeCliques(byRegion[r], 4, 0.05));
     }
 
-    // Inserir alguns bridges dentro de cliques (substitui 1 membro) para modularity > 0 e betweenness alto
     const allCliques = [duos, trios, quads];
     for (const group of allCliques) {
         for (const c of group) {
             if (chance(0.12)) {
                 const b = sample([...bridges]);
-                c[randInt(0, c.length - 1)] = b; // cria edge inter-regional
+                c[randInt(0, c.length - 1)] = b;
             }
         }
     }
 
-    // Home location por player (reutilizada em 80% das sessões dos não-hoppers)
     const homeLocByPlayer = new Map<string, string>();
-    for (const p of players) {
-        homeLocByPlayer.set(p.id, String(randInt(1, 200)));
-    }
+    for (const p of players) homeLocByPlayer.set(p.id, String(randInt(1, 200)));
 
-    // Perfis de device por player (baseline + variações) — só valores usados em IN_SESSION.inputDeviceConfig
     const deviceProfiles = new Map<string, any[]>();
     for (const p of players) {
         const base = {
@@ -685,19 +796,27 @@ function buildCohorts(players: PlayerSeed[]): Cohorts {
 }
 
 // -----------------------------------------------------------------------------
-// 8) PLAYED_IN — com times consistentes + cliques recorrentes + bridges
+// 9) PLAYED_IN — com times consistentes + cliques + Operator real
 // -----------------------------------------------------------------------------
-async function createPlayedIn(players: PlayerSeed[], matches: MatchSeed[]) {
+async function createPlayedIn(
+    players: PlayerSeed[],
+    matches: MatchSeed[],
+    operatorsList: Array<{
+        id: string;
+        name: string;
+        faction?: string;
+        subFaction?: string;
+    }>
+) {
     if (!COHORTS) COHORTS = buildCohorts(players);
 
     const session = driver.session();
     const tx = session.beginTransaction();
     try {
         console.log(
-            '🕒 Criando relacionamentos PLAYED_IN (times consistentes + cliques)...'
+            '🕒 Criando relacionamentos PLAYED_IN (times consistentes + cliques + operador real)...'
         );
 
-        // Índices auxiliares
         const playersByRegion: Record<PlayerSeed['region'], PlayerSeed[]> = {
             Americas: [],
             Europe: [],
@@ -705,7 +824,6 @@ async function createPlayedIn(players: PlayerSeed[], matches: MatchSeed[]) {
         };
         for (const p of players) playersByRegion[p.region].push(p);
 
-        // Prob. de o match ser "majoritariamente" de uma região
         const matchRegionW = REGION_W;
 
         for (const m of matches) {
@@ -714,16 +832,14 @@ async function createPlayedIn(players: PlayerSeed[], matches: MatchSeed[]) {
             const region = weightedPick(REGION_CHOICES, matchRegionW);
 
             const pool = [...playersByRegion[region]];
-            // Sobreamostrar "magnets" para aparecerem em mais partidas
             for (const id of COHORTS.magnets) {
                 const p = players.find(x => x.id === id);
-                if (p && p.region === region) pool.push(p, p); // duplica presença
+                if (p && p.region === region) pool.push(p, p);
             }
 
             const participants: PlayerSeed[] = [];
             const used = new Set<string>();
 
-            // Ajuda a formar squads com cliques compatíveis com o modo
             const cliqueSource =
                 squadSize === 4
                     ? COHORTS.quads
@@ -733,13 +849,11 @@ async function createPlayedIn(players: PlayerSeed[], matches: MatchSeed[]) {
                         ? COHORTS.duos
                         : [];
 
-            // Número de squads (aprox)
             const squadsNeeded = Math.ceil(playerCount / squadSize);
 
             for (let s = 0; s < squadsNeeded; s++) {
                 const squad: PlayerSeed[] = [];
 
-                // 60% de chance de usar um clique "do tamanho certo"
                 if (cliqueSource.length && chance(0.6)) {
                     const clique = sample(cliqueSource);
                     for (const pid of clique) {
@@ -754,14 +868,12 @@ async function createPlayedIn(players: PlayerSeed[], matches: MatchSeed[]) {
                     }
                 }
 
-                // complete com jogadores do pool (mesma região)
                 while (squad.length < squadSize) {
                     const p = sample(pool);
                     if (!used.has(p.id)) {
                         squad.push(p);
                         used.add(p.id);
                     } else {
-                        // fallback global
                         const g = sample(players);
                         if (!used.has(g.id)) {
                             squad.push(g);
@@ -770,7 +882,6 @@ async function createPlayedIn(players: PlayerSeed[], matches: MatchSeed[]) {
                     }
                 }
 
-                // aplicar bridges: 25% chance de substituir 1 membro por um bridge de outra região
                 if (chance(0.25)) {
                     const bId = sample([...COHORTS.bridges]);
                     const b = players.find(x => x.id === bId);
@@ -785,10 +896,8 @@ async function createPlayedIn(players: PlayerSeed[], matches: MatchSeed[]) {
                 participants.push(...squad);
             }
 
-            // cortar/ajustar overshoot
             const finalParticipants = participants.slice(0, playerCount);
 
-            // Lote para criar PLAYED_IN
             const batch: any[] = [];
             let teamIndex = 0;
             for (let i = 0; i < finalParticipants.length; i += squadSize) {
@@ -796,6 +905,7 @@ async function createPlayedIn(players: PlayerSeed[], matches: MatchSeed[]) {
                 const teamId = `${m.id}:${teamIndex++}`;
                 for (const p of teamPlayers) {
                     const s = generatePlayerStats(p.behaviorPattern);
+                    const pickedOp = sample(operatorsList);
                     batch.push({
                         pid: p.id,
                         mid: m.id,
@@ -813,7 +923,8 @@ async function createPlayedIn(players: PlayerSeed[], matches: MatchSeed[]) {
                         teamIndex: teamIndex - 1,
                         squadSize: teamPlayers.length,
                         loadout: String(randInt(1, 15)),
-                        oper: String(randInt(1, 15))
+                        operatorId: pickedOp.id,
+                        operatorName: pickedOp.name
                     });
                 }
             }
@@ -823,6 +934,7 @@ async function createPlayedIn(players: PlayerSeed[], matches: MatchSeed[]) {
         UNWIND $batch AS row
         MATCH (pl:Player {id: row.pid})
         MATCH (mt:Match  {id: row.mid})
+        MATCH (op:Operator {id: row.operatorId})
         CREATE (pl)-[:PLAYED_IN {
           kills: row.kills,
           deaths: row.deaths,
@@ -838,17 +950,18 @@ async function createPlayedIn(players: PlayerSeed[], matches: MatchSeed[]) {
           teamIndex: row.teamIndex,
           squadSize: row.squadSize,
           loadoutUsed: row.loadout,
-          operatorUsed: row.oper,
+          operatorUsed: row.operatorName,
           kd: CASE WHEN row.deaths = 0 THEN toFloat(row.kills)
                    ELSE toFloat(row.kills)/toFloat(row.deaths) END
         }]->(mt)
+        MERGE (pl)-[:USED_OPERATOR_IN {matchId: row.mid}]->(op)
         `,
                 { batch }
             );
         }
 
         await tx.commit();
-        console.log('✅ PLAYED_IN prontos (cliques recorrentes & bridges).');
+        console.log('✅ PLAYED_IN prontos (cliques & operador).');
     } catch (e) {
         await tx.rollback();
         throw e;
@@ -858,7 +971,7 @@ async function createPlayedIn(players: PlayerSeed[], matches: MatchSeed[]) {
 }
 
 // -----------------------------------------------------------------------------
-// 9) Reports / Bans (heavy tail, magnets como alvos, severidade coerente)
+// 10) Reports / Bans (heavy tail, magnets como alvos, severidade coerente)
 // -----------------------------------------------------------------------------
 async function createReports(
     players: PlayerSeed[],
@@ -872,28 +985,25 @@ async function createReports(
     try {
         const playersById = new Map(players.map(p => [p.id, p]));
         const magnetsArr = [...COHORTS.magnets];
-        const whistleArr = [...COHORTS.whistleblowers];
 
         for (let i = 0; i < total; i++) {
-            // Reporter com heavy-tail: whistleblowers têm peso maior
             const reporter = weightedPick(
                 players,
                 players.map(p => (COHORTS.whistleblowers.has(p.id) ? 8 : 1))
             );
-            // Reportado: 35% chance de ser magnet, senão aleatório diferente do reporter
-            const reported = chance(0.35)
-                ? playersById.get(sample(magnetsArr))!
-                : ((): PlayerSeed => {
-                      let x: PlayerSeed;
-                      do {
-                          x = sample(players);
-                      } while (x.id === reporter.id);
-                      return x;
-                  })();
+            const reported =
+                chance(0.35) && magnetsArr.length
+                    ? playersById.get(sample(magnetsArr))!
+                    : (() => {
+                          let x: PlayerSeed;
+                          do {
+                              x = sample(players);
+                          } while (x.id === reporter.id);
+                          return x;
+                      })();
 
             const match = sample(matches);
 
-            // Severidade/ação coerentes: magnets puxam mais "high" e ações duras
             const isMagnet = COHORTS.magnets.has(reported.id);
             const severity = weightedPick(
                 ['low', 'medium', 'high'],
@@ -974,12 +1084,9 @@ async function createBans(players: PlayerSeed[], total = 100) {
         const magnetIds = [...COHORTS.magnets];
 
         for (let i = 0; i < total; i++) {
-            // 50% de chance de banir um magnet (mais reportados)
             let target: PlayerSeed;
-
             if (magnetIds.length > 0 && chance(0.5)) {
                 const pickedId = faker.helpers.arrayElement(magnetIds);
-                // 🔒 fallback robusto caso não encontre o player
                 target =
                     playersById.get(pickedId) ??
                     faker.helpers.arrayElement(players);
@@ -989,9 +1096,9 @@ async function createBans(players: PlayerSeed[], total = 100) {
 
             await tx.run(
                 `
-          MATCH (pl:Player {id:$pid})
-          MERGE (pl)-[:BANNED { type:$type, reason:$reason, timestamp: datetime($ts), durationDays:$days }]->(:Ban {id:$bid})
-          `,
+        MATCH (pl:Player {id:$pid})
+        MERGE (pl)-[:BANNED { type:$type, reason:$reason, timestamp: datetime($ts), durationDays:$days }]->(:Ban {id:$bid})
+        `,
                 {
                     pid: target.id,
                     bid: faker.string.uuid(),
@@ -1020,7 +1127,7 @@ async function createBans(players: PlayerSeed[], total = 100) {
 }
 
 // -----------------------------------------------------------------------------
-// 10) Sessions / Purchases / Inventory / Events
+// 11) Sessions / Purchases / Inventory / Events
 // -----------------------------------------------------------------------------
 async function createSessions(players: PlayerSeed[], total = 24000) {
     if (!COHORTS) COHORTS = buildCohorts(players);
@@ -1031,46 +1138,44 @@ async function createSessions(players: PlayerSeed[], total = 24000) {
         for (let i = 0; i < total; i++) {
             const p = sample(players);
 
-            // Login/Logout
             const login = faker.date.recent({ days: CONFIG.timeSpanDays });
             const logout = new Date(
                 login.getTime() + randInt(30, 180) * 60_000
             );
 
-            // Location: hoppers trocam muito; demais reutilizam "home" (80%)
             let locId: string;
             if (COHORTS.vpnHoppers.has(p.id)) {
-                // em bursts, 24h com múltiplos locais distintos
                 locId = String(randInt(1, 200));
             } else {
                 const home = COHORTS.homeLocByPlayer.get(p.id)!;
                 locId = chance(0.8) ? home : String(randInt(1, 200));
             }
 
-            // City/country aleatórios; region mantida como p.region
             const city = faker.location.city();
             const country = faker.location.country();
 
-            // Device signature: swappers variam mais nos últimos 7 dias
             const profiles = COHORTS.deviceProfiles.get(p.id)!;
             const within7d =
                 new Date().getTime() - login.getTime() <=
                 7 * 24 * 60 * 60 * 1000;
             let inputCfg: any;
             if (COHORTS.deviceSwappers.has(p.id) && within7d && chance(0.7)) {
-                inputCfg = sample(profiles.slice(1)); // variantes
+                inputCfg = sample(profiles.slice(1));
             } else {
-                inputCfg = profiles[0]; // baseline
+                inputCfg = profiles[0];
             }
 
             await tx.run(
                 `
         MATCH (pl:Player {id:$pid})
-        MERGE (l:Location {id:$locId}) ON CREATE SET l.city=$city, l.country=$country, l.region=$region
-        CREATE (pl)-[:IN_SESSION {
+        MATCH (reg:Region {name:$region})
+        MERGE (l:Location {id:$locId})
+          ON CREATE SET l.city=$city, l.country=$country, l.region=$region
+        MERGE (pl)-[:IN_SESSION {
           loginTime:datetime($login), logoutTime:datetime($logout), durationMinutes:$dur,
           ipAddress:$ip, userAgent:$ua, headsetConnected:$headset, inputDeviceConfig:$inputCfg
         }]->(l)
+        MERGE (l)-[:IN_REGION]->(reg)
         `,
                 {
                     pid: p.id,
@@ -1223,7 +1328,7 @@ async function createMatchEvents(
 }
 
 // -----------------------------------------------------------------------------
-// 11) Agregados globais (Player)
+// 12) Agregados globais (Player)
 // -----------------------------------------------------------------------------
 async function persistPlayerAggregates() {
     const session = driver.session();
@@ -1254,7 +1359,7 @@ async function persistPlayerAggregates() {
 }
 
 // -----------------------------------------------------------------------------
-// 12) Catálogo de Regras (:Rule) — igual ao seu (sem mudanças de estrutura)
+// 13) Catálogo de Regras (:Rule)
 // -----------------------------------------------------------------------------
 async function createRulesCatalog() {
     const session = driver.session();
@@ -1348,7 +1453,7 @@ async function createRulesCatalog() {
                 tags: ['smurf', 'onboarding']
             },
 
-            // GDS
+            // GDS (exemplos)
             {
                 id: 'RULE_GDS_PAGERANK_P98',
                 title: 'PageRank ≥ p98 (REPORTED, 7d)',
@@ -1442,11 +1547,11 @@ async function createRulesCatalog() {
 }
 
 // -----------------------------------------------------------------------------
-// 13) Seed principal
+// 14) Seed principal
 // -----------------------------------------------------------------------------
 async function main() {
     try {
-        console.log('🚀 Iniciando seed completo do Neo4j (com regras)...');
+        console.log('🚀 Iniciando seed completo do Neo4j...');
         console.log(
             `📊 Config: players=${CONFIG.totalPlayers}, matches=${CONFIG.totalMatches}, days=${CONFIG.timeSpanDays}`
         );
@@ -1456,8 +1561,12 @@ async function main() {
         await session.run('MATCH (n) DETACH DELETE n');
         await session.close();
 
-        // Constraints
+        // Constraints e dimensões
         await ensureConstraints();
+        await ensureDimensions();
+
+        // Operators (via arquivo ./operators.ts)
+        const operatorsList = await createOperators(15); // usa os primeiros 15 do dataset compartilhado
 
         // Players
         const players = await createPlayers(CONFIG.totalPlayers);
@@ -1469,15 +1578,15 @@ async function main() {
         const schedule = distributeMatchesOverTime();
         const matches = await createMatchesFromSchedule(schedule);
 
-        // Sanity: remover PLAYED_IN sem startTime (se houvesse)
+        // Sanity: remover PLAYED_IN sem startTime (se existisse)
         session = driver.session();
         await session.run(
             'MATCH ()-[r:PLAYED_IN]->() WHERE r.startTime IS NULL DELETE r'
         );
         await session.close();
 
-        // PLAYED_IN (com times/cliques consistentes)
-        await createPlayedIn(players, matches);
+        // PLAYED_IN (com times/cliques e operador real)
+        await createPlayedIn(players, matches, operatorsList);
 
         // Dados sintéticos extra
         const reportsCount = await createReports(players, matches, 2000);

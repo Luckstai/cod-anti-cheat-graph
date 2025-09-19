@@ -1,0 +1,37 @@
+sequenceDiagram
+autonumber
+participant ING as Ingestao
+participant N as Neo4j
+participant H as Cron Heuristics
+participant G as Cron GDS
+participant R as Cron Ricochet
+participant U as Usuario
+participant C as Claude App
+participant L as LLM
+participant M as MCP Cypher
+
+rect lightgray
+  Note over ING,R: Processo analitico (jobs agendados)
+  ING->>N: 1. Upsert eventos e sessoes
+  loop periodicamente
+    H->>N: 2. Heuristicas leem/escrevem flags
+  end
+  loop periodicamente
+    G->>N: 3. GDS projeta/roda/escreve scores
+  end
+  loop periodicamente
+    R->>N: 4. Ricochet aplica bans
+  end
+end
+
+rect lightblue
+  Note over U,M: Consumo (NL → Cypher → resposta)
+  U->>C: 5. Pergunta em linguagem natural
+  C->>L: Encaminha prompt
+  L->>M: Solicita consulta Cypher
+  M->>N: Executa consulta
+  N-->>M: Retorna resultados
+  M-->>L: Devolve dados
+  L-->>C: Monta resposta
+  C-->>U: Exibe no chat
+end

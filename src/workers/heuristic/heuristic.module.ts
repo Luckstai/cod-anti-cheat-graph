@@ -1,7 +1,7 @@
-import { HeuristicWorkerService } from './heuristic.worker';
+import { HeuristicCron } from './heuristic.cron';
 import { Module } from '@nestjs/common';
 
 @Module({
-    providers: [HeuristicWorkerService]
+    providers: [HeuristicCron]
 })
 export class HeuristicModule {}

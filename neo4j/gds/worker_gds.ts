@@ -1,8 +1,3 @@
-// neo4j/gds/worker_gds.ts
-// Notes:
-// - No APOC required.
-// - Each step logs counters and prints small tables (max 20 rows).
-
 import { driver } from '../neo4jClient';
 
 type RunResult = { title: string; rows?: any[]; summary?: any };

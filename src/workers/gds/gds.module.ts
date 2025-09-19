@@ -1,7 +1,7 @@
-import { GDSWorkerService } from './gds.worker';
 import { Module } from '@nestjs/common';
+import { GDSCron } from './gds.cron';
 
 @Module({
-    providers: [GDSWorkerService]
+    providers: [GDSCron]
 })
 export class GDSModule {}

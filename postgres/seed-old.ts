@@ -1,14 +1,13 @@
 // prisma/seeds-postgres/demoSeed.ts
 import { PrismaClient } from '@prisma/client';
 import { faker } from '@faker-js/faker';
-import { clearDatabase } from './clear';
 
 const prisma = new PrismaClient();
 
 const DEMO_CONFIG = {
     // Volume principal
-    totalPlayers: 2000,
-    totalMatches: 500,
+    totalPlayers: 500,
+    totalMatches: 120,
     timeSpanDays: 30,
 
     // Distribuição de players
@@ -18,7 +17,7 @@ const DEMO_CONFIG = {
         bot: 5 // 100 players
     },
 
-    // Padrões de comportamento (sem mencionar hackers)
+    // Padrões de comportamento
     behaviorPatterns: {
         highPerformers: { percentage: 2, count: 40 }, // 40 players
         inconsistent: { percentage: 3, count: 60 }, // 60 players
@@ -29,8 +28,8 @@ const DEMO_CONFIG = {
     // Configurações de matches
     matches: {
         playersPerMatch: { min: 50, max: 150 },
-        durationMinutes: { min: 15, max: 30 },
-        matchesPerDay: { min: 10, max: 25 }
+        durationMinutes: { min: 15, max: 40 },
+        matchesPerDay: { min: 2, max: 6 }
     },
 
     // Configurações de relacionamentos
