@@ -163,34 +163,66 @@
 //     main();
 // }
 
-import * as dotenv from 'dotenv';
-dotenv.config();
-
 import { driver } from './neo4jClient';
 import { Session } from 'neo4j-driver';
 
 /**
  * Configura credenciais GDS no Neo4j Aura, se aplicável.
+ * Compatível com Serverless e Plugin.
  */
 async function setAuraCredentials(session: Session) {
     const isAura = process.env.NEO4J_URI?.includes('databases.neo4j.io');
     if (!isAura) return;
 
-    console.log('🔐 Setando credenciais do GDS para Aura...');
-    await session.run(
-        `
-      CALL gds.aura.api.credentials(
-        $clientId,
-        $clientSecret,
-        $clientName
-      )
-    `,
-        {
-            clientId: process.env.NEO4J_CLIENT_ID,
-            clientSecret: process.env.NEO4J_CLIENT_SECRET,
-            clientName: process.env.NEO4J_CLIENT_NAME
-        }
+    console.log('🔐 Tentando setar credenciais do GDS para Aura...');
+    console.log(
+        process.env.NEO4J_CLIENT_ID,
+        process.env.NEO4J_CLIENT_SECRET?.slice(0, 8) + '...',
+        process.env.NEO4J_CLIENT_NAME
     );
+
+    try {
+        const result = await session.run(
+            `
+            CALL gds.aura.api.credentials($clientId, $clientSecret, $clientName)
+            YIELD clientName
+            RETURN clientName
+            `,
+            {
+                clientId: process.env.NEO4J_CLIENT_ID,
+                clientSecret: process.env.NEO4J_CLIENT_SECRET,
+                clientName: process.env.NEO4J_CLIENT_NAME
+            }
+        );
+
+        const clientName = result.records[0]?.get('clientName');
+        console.log(
+            `✅ Credenciais GDS aplicadas com sucesso para '${clientName}'.`
+        );
+    } catch (e: any) {
+        const message = String(e.message || '');
+        if (
+            /no procedure/i.test(message) ||
+            /Unknown procedure/i.test(message)
+        ) {
+            console.log(
+                '⚠️ Instância sem suporte a AuraAPI (modo Plugin detectado).'
+            );
+        } else if (
+            /Authentication without AuraAPI credentials/i.test(message)
+        ) {
+            console.error(
+                '❌ Erro: a instância requer AuraAPI credentials, mas não foram aceitas.'
+            );
+            console.error(
+                '   ➤ Verifique se o modo "Graph Analytics" está realmente em Serverless.'
+            );
+            throw e;
+        } else {
+            console.error('❌ Falha ao setar credenciais GDS:', message);
+            throw e;
+        }
+    }
 }
 
 /**
@@ -204,16 +236,21 @@ async function dropAllGdsGraphs() {
 
         console.log('🧹 Verificando e dropando graphs do GDS...');
         const result = await session.run(`
-      CALL gds.graph.list()
-      YIELD graphName
-      RETURN graphName
-    `);
+            CALL gds.graph.list()
+            YIELD graphName
+            RETURN graphName
+        `);
 
         const names = result.records.map(r => r.get('graphName')) as string[];
+
         if (!names.length) {
             console.log('✅ Nenhum graph encontrado.');
             return;
         }
+
+        console.log(
+            `🔎 Encontrados ${names.length} graphs: ${names.join(', ')}`
+        );
 
         for (const name of names) {
             try {
@@ -227,6 +264,8 @@ async function dropAllGdsGraphs() {
                 console.warn(`   ⚠️ Falha ao dropar '${name}': ${e.message}`);
             }
         }
+
+        console.log('✅ Todos os graphs GDS foram processados.');
     } catch (e: any) {
         console.error('❌ Erro ao dropar graphs GDS:', e.message);
     } finally {
@@ -234,9 +273,15 @@ async function dropAllGdsGraphs() {
     }
 }
 
+/**
+ * Executa o processo principal.
+ */
 dropAllGdsGraphs()
     .then(() => {
         console.log('✅ Fim do clear.');
+    })
+    .catch(err => {
+        console.error('❌ Erro inesperado:', err.message);
     })
     .finally(() => {
         driver.close();

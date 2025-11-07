@@ -6,8 +6,8 @@ const sourceDriver = neo4j.driver(
 );
 
 const targetDriver = neo4j.driver(
-    '<your-aura-uri>',
-    neo4j.auth.basic('neo4j', '<your-aura-password>')
+    'neo4j+s://28ffec3e.databases.neo4j.io',
+    neo4j.auth.basic('neo4j', 'rru_Sj2xbiMNOPyFi8ebTGZK1JclDfSs8aRG-JQbPJQ')
 );
 
 async function migrate() {
